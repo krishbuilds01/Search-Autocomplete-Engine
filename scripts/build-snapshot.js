@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
 const Item = require('../src/models/Item');
+const { putSnapshot } = require('../src/config/s3');
 
 async function run() {
   if (!process.env.MONGO_URI) {
@@ -17,6 +18,7 @@ async function run() {
   const out = path.join(__dirname, '..', 'data', 'snapshot.json');
   fs.writeFileSync(out, JSON.stringify(items));
   console.log(`Snapshot: ${items.length} items -> ${out}`);
+  if (await putSnapshot(items)) console.log('Snapshot uploaded to S3');
   await mongoose.disconnect();
 }
 

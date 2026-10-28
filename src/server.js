@@ -8,6 +8,7 @@ const connectDB = require('./config/db');
 const { client: redisClient, isConnected: isRedisConnected } = require('./config/redis');
 const { Trie } = require('./ds/trie');
 const Item = require('./models/Item');
+const { getSnapshot } = require('./config/s3');
 
 const app = express();
 
@@ -197,10 +198,18 @@ const loadExtraTerms = (target) => {
   return loaded;
 };
 
-const loadSnapshot = (target) => {
-  const file = path.join(__dirname, '..', 'data', 'snapshot.json');
-  if (!fs.existsSync(file)) return 0;
-  const items = JSON.parse(fs.readFileSync(file, 'utf-8'));
+const loadSnapshot = async (target) => {
+  let items = null;
+  try {
+    items = await getSnapshot(); // AWS S3, when configured
+  } catch (error) {
+    console.error('S3 snapshot load failed, trying local file:', error.message);
+  }
+  if (!items) {
+    const file = path.join(__dirname, '..', 'data', 'snapshot.json');
+    if (!fs.existsSync(file)) return 0;
+    items = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  }
   const loaded = insertItems(target, items);
   console.log(`Loaded ${loaded} items from snapshot`);
   return loaded;
@@ -212,7 +221,7 @@ const initializeTrie = () => {
       const fresh = new Trie();
       // Snapshot first (fast cold start), MongoDB refresh follows in
       // the background via refreshTrieIfStale.
-      if (process.env.MONGO_URI && loadSnapshot(fresh) > 0) {
+      if (process.env.MONGO_URI && (await loadSnapshot(fresh)) > 0) {
         dbConnected = true;
         loadExtraTerms(fresh);
         trie = fresh;
