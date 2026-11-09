@@ -8,7 +8,7 @@ const connectDB = require('./config/db');
 const { client: redisClient, isConnected: isRedisConnected } = require('./config/redis');
 const { Trie } = require('./ds/trie');
 const Item = require('./models/Item');
-const { getSnapshot } = require('./config/s3');
+const { getSnapshot, putSnapshot, snapshotDownloadUrl } = require('./config/s3');
 
 const app = express();
 
@@ -268,6 +268,11 @@ const refreshTrieIfStale = () => {
       const fresh = new Trie();
       await loadFromDb(fresh);
       loadExtraTerms(fresh);
+      // Keep the S3 snapshot current: new instances cold-start from it
+      // instead of fetching every row from MongoDB.
+      putSnapshot([...fresh.lookup].map(([itemId, value]) => ({
+        itemId, value, searchCount: fresh.getWeight(itemId),
+      }))).catch((error) => console.error('S3 snapshot backup failed:', error.message));
       trie = fresh;
       warmShortPrefixes();
       lastLoadedAt = Date.now();
@@ -511,6 +516,12 @@ const requireAdmin = (req, res, next) => {
   }
   next();
 };
+
+app.get('/admin/snapshot-url', requireAdmin, async (req, res) => {
+  const url = await snapshotDownloadUrl();
+  if (!url) return res.status(404).json({ error: 'S3 snapshot not configured' });
+  res.json({ url, expiresInSec: 300 });
+});
 
 app.post('/items', requireAdmin, async (req, res) => {
   const { itemId, value } = req.body || {};

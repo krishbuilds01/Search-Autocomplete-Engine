@@ -1,6 +1,7 @@
 // Optional AWS S3 snapshot storage. Active only when S3_SNAPSHOT_BUCKET
 // is set; otherwise the app uses the bundled snapshot file / MongoDB.
 const { S3Client, GetObjectCommand, PutObjectCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const bucket = process.env.S3_SNAPSHOT_BUCKET;
 const key = process.env.S3_SNAPSHOT_KEY || 'snapshot.json';
@@ -25,4 +26,11 @@ async function putSnapshot(items) {
   return true;
 }
 
-module.exports = { getSnapshot, putSnapshot, s3Enabled: () => Boolean(client) };
+// Short-lived download link for the dataset snapshot, so an admin can
+// pull the exact data an instance booted from without bucket access.
+async function snapshotDownloadUrl(expiresIn = 300) {
+  if (!client) return null;
+  return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn });
+}
+
+module.exports = { getSnapshot, putSnapshot, snapshotDownloadUrl, s3Enabled: () => Boolean(client) };
