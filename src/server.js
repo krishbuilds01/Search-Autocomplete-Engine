@@ -255,7 +255,7 @@ app.post('/track', rateLimit(300, 60 * 1000), async (req, res) => {
 });
 
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', items: trie.lookup.size, redis: isRedisConnected() });
+  res.json({ status: 'ok', items: trie.lookup.size, db: dbConnected, redis: isRedisConnected() });
 });
 
 app.get('/stats', (req, res) => {
@@ -274,7 +274,8 @@ app.get('/stats', (req, res) => {
 
 const requireAdmin = (req, res, next) => {
   const token = process.env.ADMIN_TOKEN;
-  if (token && req.get('x-admin-token') !== token) {
+  // On Vercel, fail closed if ADMIN_TOKEN was not copied over yet.
+  if ((token || process.env.VERCEL) && req.get('x-admin-token') !== token) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   next();
