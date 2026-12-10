@@ -1,7 +1,7 @@
 const { createClient } = require('redis');
 
 const client = createClient({
-  url: process.env.REDIS_URL || 'redis://localhost:6379',
+  url: process.env.REDIS_URL,
   socket: {
     reconnectStrategy: false // Disable infinite reconnects
   }
@@ -21,7 +21,7 @@ client.on('end', () => {
   isConnected = false;
 });
 
-client.connect().then(() => {
+if (process.env.REDIS_URL) client.connect().then(() => {
   console.log('Redis Connected');
   isConnected = true;
 }).catch(err => {

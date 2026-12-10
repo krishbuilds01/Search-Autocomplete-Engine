@@ -1,4 +1,5 @@
 require('dotenv').config();
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
@@ -68,18 +69,54 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 
 const stats = { requests: 0, cacheHits: 0, cacheMisses: 0, fuzzyServed: 0, tracks: 0 };
 
-// Load items from DB into Trie at startup
-const initializeTrie = async () => {
-  try {
-    const items = await Item.find({});
-    for (const item of items) {
-      trie.insert(item.itemId, item.value, item.searchCount || 0);
-    }
-    console.log(`Loaded ${items.length} items into Trie`);
-  } catch (error) {
-    console.error('Error loading items to Trie:', error);
-  }
+// Load items from DB into Trie once per process (cold start on Vercel).
+// Without a reachable MongoDB, fall back to the bundled word list so the
+// demo still works; rankings then live in memory only.
+let dbConnected = false;
+let ready = null;
+
+const loadFallbackWords = () => {
+  const words = fs
+    .readFileSync(path.join(__dirname, '..', 'data', 'frequent-words.txt'), 'utf-8')
+    .split('\n')
+    .map((w) => w.trim())
+    .filter(Boolean);
+  words.forEach((word, rank) => trie.insert(rank + 1, word, words.length - rank));
+  console.log(`Loaded ${words.length} fallback words into Trie`);
 };
+
+const initializeTrie = () => {
+  if (!ready) {
+    ready = (async () => {
+      if (!process.env.MONGO_URI && process.env.VERCEL) {
+        loadFallbackWords();
+        return;
+      }
+      try {
+        await connectDB();
+        const items = await Item.find({});
+        for (const item of items) {
+          trie.insert(item.itemId, item.value, item.searchCount || 0);
+        }
+        dbConnected = true;
+        console.log(`Loaded ${items.length} items into Trie`);
+      } catch (error) {
+        console.error('MongoDB unavailable, using fallback words:', error.message);
+        loadFallbackWords();
+      }
+    })();
+  }
+  return ready;
+};
+
+app.use(async (req, res, next) => {
+  try {
+    await initializeTrie();
+  } catch (error) {
+    console.error('Init error:', error);
+  }
+  next();
+});
 
 const clearAutocompleteCache = async () => {
   if (!isRedisConnected()) return;
@@ -188,6 +225,17 @@ app.post('/track', rateLimit(300, 60 * 1000), async (req, res) => {
   }
 
   try {
+    if (!dbConnected) {
+      for (const [id, word] of trie.lookup) {
+        if (word === value) {
+          trie.incrementWeight(id);
+          stats.tracks += 1;
+          await clearCacheForWord(word);
+          return res.json({ ok: true, value, searchCount: trie.getWeight(id) });
+        }
+      }
+      return res.status(404).json({ error: 'Item not found' });
+    }
     const item = await Item.findOneAndUpdate(
       { value },
       { $inc: { searchCount: 1 } },
@@ -245,6 +293,11 @@ app.post('/items', requireAdmin, async (req, res) => {
   }
 
   try {
+    if (!dbConnected) {
+      trie.insert(id, value);
+      await clearAutocompleteCache();
+      return res.status(201).json({ message: 'Item saved', item: { itemId: id, value } });
+    }
     // Save to DB
     const newItem = await Item.findOneAndUpdate(
        { itemId: id },
@@ -267,6 +320,12 @@ app.delete('/items/:itemId', requireAdmin, async (req, res) => {
   const itemId = parseInt(req.params.itemId, 10);
   
   try {
+    if (!dbConnected) {
+      if (!trie.lookup.has(itemId)) return res.status(404).json({ error: 'Item not found' });
+      trie.remove(itemId);
+      await clearAutocompleteCache();
+      return res.json({ message: 'Item deleted' });
+    }
     const item = await Item.findOneAndDelete({ itemId });
     if (item) {
       trie.remove(itemId);
@@ -283,10 +342,12 @@ app.delete('/items/:itemId', requireAdmin, async (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 
-connectDB()
-  .then(initializeTrie)
-  .then(() => {
+if (require.main === module) {
+  initializeTrie().then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
   });
+}
+
+module.exports = app;
