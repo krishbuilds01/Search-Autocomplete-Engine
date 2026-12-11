@@ -10,12 +10,12 @@ An autocomplete API in Node.js and Express. You type a prefix, it returns matchi
 
 ## What it does
 
-- Prefix search over 58,000+ words, served from an in-memory Trie (adult/profane terms from the word lists are blocklisted and never suggested)
+- Prefix search over 103,000+ terms, served from an in-memory Trie: 58,687 in MongoDB plus a bundled 50,000-term frequency-ranked vocabulary extension (deduped against the main dataset, weighted below every main term; adult/profane terms are blocklisted and never suggested)
 - Results ranked by popularity, not alphabet. Every selection is counted, and words people pick rise to the top
 - Starting popularity comes from a public word frequency list (google-10000-english), so common words rank first from day one
 - Typo tolerance: if a prefix matches nothing, it falls back to edit-distance search (try `wrok` or `computter`)
-- Redis cache-aside with a 60 second TTL. When a word is picked, only the cache keys for its prefixes are cleared (with `SCAN`, never the blocking `KEYS`), so the new ranking shows up at once
-- Rate limiting on the search and tracking endpoints (Redis-backed when Redis is up, so the limit is shared across instances), plus an admin token for writes
+- Two cache layers with a 60 second TTL: an in-memory L1 checked first (repeat queries answer with no network hop), then Redis as the shared L2. Cache writes are fire-and-forget so responses never wait on them. When a word is picked, only the cache keys for its prefixes are cleared (Redis with `SCAN`, never the blocking `KEYS`), so the new ranking shows up at once
+- Per-instance in-memory rate limiting on the search and tracking endpoints (a Redis round trip per request cost more latency than the search itself), plus an admin token for writes
 - Health, stats and trending endpoints. Health reports `degraded` when the app is running on its bundled fallback word list instead of MongoDB
 - If MongoDB is unreachable the demo still works: it serves a bundled 10,000-word list from memory instead of crashing
 
@@ -45,10 +45,10 @@ Each serverless instance holds its own Trie, so the app also reloads from MongoD
 
 ## Numbers
 
-Measured with the committed benchmark (`benchmark.js`, 5,000 requests after a warm-up, keep-alive connections, a 22-query pool including two typos). Conditions, stated plainly: client and server on the same small VM, Node 24, the bundled 10,000-word dataset, no Redis — so this measures the Trie path, not the cache.
+Measured with the committed benchmark (`benchmark.js`, 5,000 requests after a warm-up, keep-alive connections, a 22-query pool including two typos). Conditions, stated plainly: client and server on the same small VM, Node 24, the bundled fallback dataset (about 60,000 terms with the vocabulary extension), no Redis — repeat queries hit the in-memory L1 cache.
 
 - About **5,000–7,500 requests/sec with 50 concurrent clients, zero errors**
-- Single-client average latency about **0.25 ms** (p95 about 0.5 ms)
+- Single-client average latency about **0.35 ms** (p95 about 0.7 ms)
 - Server-side average handler time about **0.05 ms** (see `/stats`)
 
 Reproduce it:
@@ -58,7 +58,7 @@ RATE_LIMIT_PER_MIN=1000000 npm start   # in one terminal
 node benchmark.js 5000 50              # in another
 ```
 
-These are local numbers on small hardware, not production benchmarks. With Redis in front, repeated queries never reach the Trie at all.
+These are local numbers on small hardware, not production benchmarks. Repeated queries are answered by the L1 memory cache or Redis and never reach the Trie. On Vercel the function is pinned to the Mumbai region (`bom1`) next to the database; server-side average handler time in production is single-digit milliseconds (see `/stats`).
 
 ### Scale test: 1,000,000 terms
 
