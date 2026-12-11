@@ -10,7 +10,7 @@ An autocomplete API in Node.js and Express. You type a prefix, it returns matchi
 
 ## What it does
 
-- Prefix search over 58,718 words, served from an in-memory Trie
+- Prefix search over 58,000+ words, served from an in-memory Trie (adult/profane terms from the word lists are blocklisted and never suggested)
 - Results ranked by popularity, not alphabet. Every selection is counted, and words people pick rise to the top
 - Starting popularity comes from a public word frequency list (google-10000-english), so common words rank first from day one
 - Typo tolerance: if a prefix matches nothing, it falls back to edit-distance search (try `wrok` or `computter`)
@@ -38,8 +38,8 @@ An autocomplete API in Node.js and Express. You type a prefix, it returns matchi
 
 Two ideas keep search fast at any dataset size:
 
-- **Top-K cached on each Trie node.** A short prefix like `a` matches thousands of words. The first request for a prefix sorts its matches once and caches the top 50 on that node; later requests are just a slice. Any insert, delete or popularity change bumps a version counter that lazily invalidates the caches.
-- **Fuzzy search only scans plausible words.** Edit distance 2 means the length can differ by at most 2, so words are bucketed by length and normalized once at insert time. A typo query scans a few length buckets instead of the whole dataset, and repeated typos are served from a small in-memory cache.
+- **Top-K cached on each Trie node.** Term ids live only at terminal nodes (storing them at every node cost hundreds of MB at 100k terms). A short prefix like `a` matches thousands of words; the first request selects the best 50 without sorting every match and caches them on that node, later requests are just a slice. One-letter prefixes are pre-warmed at startup, and a change invalidates only the cache paths it touches.
+- **Fuzzy search is a Levenshtein automaton walked over the Trie.** Each node carries one edit-distance DP row and a branch is pruned as soon as it cannot match within distance 2, so a typo query visits only plausible branches instead of scanning the dataset. Repeated typos are served from a small in-memory cache.
 
 Each serverless instance holds its own Trie, so the app also reloads from MongoDB in the background every 5 minutes (`TRIE_REFRESH_MS`) — a selection tracked on one instance shows up on the others without a restart.
 
@@ -59,6 +59,17 @@ node benchmark.js 5000 50              # in another
 ```
 
 These are local numbers on small hardware, not production benchmarks. With Redis in front, repeated queries never reach the Trie at all.
+
+### Scale test: 1,000,000 terms
+
+`node scripts/scale-test.js 1000000` builds a trie of 1M generated two-word search terms (Zipf-drawn from the frequency list, fixed seed) and measures it. On this VM:
+
+- Build: **~15 s**, 4.71M trie nodes, **~1.0 GB heap**
+- Warm prefix query (top-K cached): **~0.0005 ms** — effectively free at any dataset size
+- Cold one-letter prefix (first query, before the startup pre-warm): ~260 ms; cold `comp`: ~21 ms
+- Fuzzy typo query: ~25 ms for `computter`
+
+The honest read: query speed scales, memory is the limit. A JS object per trie node is expensive, so the next step at this size would be a radix tree or an array-based trie to cut node count and memory.
 
 ## How ranking works
 
@@ -105,7 +116,7 @@ MongoDB on `localhost:27017` gives the full dataset; without it the app falls ba
 npm test
 ```
 
-23 tests: unit tests for the Trie (ranking, top-K cache invalidation, fuzzy search, weights) and integration tests that boot the real server and exercise the API end to end. The integration tests use a prefix that exists in neither the seeded dataset nor the fallback list, so they pass the same with MongoDB (CI) and without it (a fresh clone). CI runs both, plus a Docker build, on every push.
+24 tests: unit tests for the Trie (ranking, top-K cache invalidation, fuzzy search, weights) and integration tests that boot the real server and exercise the API end to end. The integration tests use a prefix that exists in neither the seeded dataset nor the fallback list, so they pass the same with MongoDB (CI) and without it (a fresh clone). CI runs both, plus a Docker build, on every push.
 
 ## Stack
 
