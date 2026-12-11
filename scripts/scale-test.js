@@ -34,20 +34,15 @@ for (const term of terms) {
   trie.insert(id, term, Math.floor(100000 / id));
   id += 1;
 }
+trie._rebuild(); // sorted-array index build is part of build time
 const buildMs = performance.now() - buildStart;
-
-let nodes = 0;
-const stack = [trie.root];
-while (stack.length) {
-  const node = stack.pop();
-  nodes += 1;
-  for (const ch in node.children) stack.push(node.children[ch]);
-}
+const nodes = trie.keys.length;
+if (global.gc) global.gc();
 
 const mem = process.memoryUsage();
 console.log(`Terms:        ${N.toLocaleString()}`);
 console.log(`Build time:   ${(buildMs / 1000).toFixed(2)} s`);
-console.log(`Trie nodes:   ${nodes.toLocaleString()}`);
+console.log(`Index entries:   ${nodes.toLocaleString()}`);
 console.log(`Heap used:    ${Math.round(mem.heapUsed / 1048576)} MB`);
 console.log(`RSS:          ${Math.round(mem.rss / 1048576)} MB`);
 console.log('');

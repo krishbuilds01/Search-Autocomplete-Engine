@@ -106,7 +106,9 @@ const l1Get = (key) => {
 };
 const l1Set = (key, data, fuzzy) => {
   if (l1Cache.size >= 2000) l1Cache.delete(l1Cache.keys().next().value);
-  l1Cache.set(key, { data, fuzzy, expires: Date.now() + L1_TTL_MS });
+  // Pre-serialized: a cache hit is one string concat + res.end,
+  // no JSON.stringify of the result list per request.
+  l1Cache.set(key, { dataJson: JSON.stringify(data), fuzzy, expires: Date.now() + L1_TTL_MS });
 };
 
 const stats = { requests: 0, cacheHits: 0, cacheMisses: 0, fuzzyServed: 0, tracks: 0, latencyTotalMs: 0, latencyCount: 0 };
@@ -182,10 +184,34 @@ const loadExtraTerms = (target) => {
   return loaded;
 };
 
+const loadSnapshot = (target) => {
+  const file = path.join(__dirname, '..', 'data', 'snapshot.json');
+  if (!fs.existsSync(file)) return 0;
+  const items = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  let loaded = 0;
+  for (const item of items) {
+    if (isBlocked(item.value)) continue;
+    target.insert(item.itemId, item.value, item.searchCount || 0);
+    loaded += 1;
+  }
+  console.log(`Loaded ${loaded} items from snapshot`);
+  return loaded;
+};
+
 const initializeTrie = () => {
   if (!ready) {
     ready = (async () => {
       const fresh = new Trie();
+      // Snapshot first (fast cold start), MongoDB refresh follows in
+      // the background via refreshTrieIfStale.
+      if (process.env.MONGO_URI && loadSnapshot(fresh) > 0) {
+        dbConnected = true;
+        loadExtraTerms(fresh);
+        trie = fresh;
+        warmShortPrefixes();
+        lastLoadedAt = 0; // stale on purpose: refresh from MongoDB next
+        return;
+      }
       if (!process.env.MONGO_URI && process.env.VERCEL) {
         loadFallbackWords(fresh);
       } else {
@@ -345,25 +371,10 @@ app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res
   const l1 = l1Get(cacheKey);
   if (l1) {
     stats.cacheHits += 1;
-    return res.json({ source: 'memory', fuzzy: l1.fuzzy, data: l1.data });
+    res.set('Content-Type', 'application/json');
+    return res.end(`{"source":"memory","fuzzy":${l1.fuzzy},"data":${l1.dataJson}}`);
   }
 
-  if (isRedisConnected()) {
-    try {
-      const cachedResult = await redisClient.get(cacheKey);
-      if (cachedResult) {
-        stats.cacheHits += 1;
-        const parsed = JSON.parse(cachedResult);
-        // Older cache entries were a bare array with no fuzzy flag.
-        const data = Array.isArray(parsed) ? parsed : parsed.data;
-        const fuzzy = Array.isArray(parsed) ? false : parsed.fuzzy;
-        l1Set(cacheKey, data, fuzzy);
-        return res.json({ source: 'redis', fuzzy, data });
-      }
-    } catch (error) {
-      console.error('Redis get error', error);
-    }
-  }
   stats.cacheMisses += 1;
 
   let results = trie.findRanked(q, limit);

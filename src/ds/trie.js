@@ -1,92 +1,74 @@
-class TrieNode {
-  constructor() {
-    this.children = {};
-    // Ids of terms ending exactly at this node. Ids used to be stored at
-    // every node on the path, which cost hundreds of MB at 100k terms;
-    // terminal-only storage plus the cached top-K below keeps prefix
-    // search fast without that memory.
-    this.end = null;
-    this.topCache = null; // cached ranked top-K for this prefix
-    this.topComplete = false;
-  }
-}
-
+// Compact autocomplete index.
+//
+// The first version was an object-per-node trie: at 1M terms that cost
+// ~1 GB of heap. This version keeps the same API but stores terms in a
+// sorted array of searchable forms (full string + each later word, so
+// "athletic" finds "grey athletic shorts"). Prefix search is a binary
+// search for the matching range plus a bounded top-K selection, and
+// the top 50 for a prefix are cached until the next change. Fuzzy
+// search scans only same-length-bucket candidates with a banded
+// edit-distance that bails out as soon as distance 2 is impossible.
 class Trie {
   constructor() {
-    this.root = new TrieNode();
     this.lookup = new Map(); // id -> string
     this.weights = new Map(); // id -> popularity weight
-    this.fuzzyCache = new Map(); // query -> results, cleared on any change
+    this.keys = []; // sorted searchable forms
+    this.ids = []; // parallel to keys
+    this.dirty = false;
+    this.prefixCache = new Map(); // prefix -> { top, complete }
+    this.fuzzyCache = new Map(); // query -> results
+    this.byLength = null; // length -> [entry indexes], for fuzzy
   }
 
   normalize(value, preserveSpaces) {
     let result = '';
     for (let i = 0; i < value.length; i++) {
-        const charCode = value.charCodeAt(i);
-        if ((charCode >= 97 && charCode <= 122) || (charCode >= 48 && charCode <= 57) || (preserveSpaces && charCode === 32)) {
-            result += String.fromCharCode(charCode);
-        } else if (charCode >= 65 && charCode <= 90) {
-            result += String.fromCharCode(charCode + 32);
-        }
+      const charCode = value.charCodeAt(i);
+      if ((charCode >= 97 && charCode <= 122) || (charCode >= 48 && charCode <= 57) || (preserveSpaces && charCode === 32)) {
+        result += String.fromCharCode(charCode);
+      } else if (charCode >= 65 && charCode <= 90) {
+        result += String.fromCharCode(charCode + 32);
+      }
     }
     return result;
   }
 
-  // The searchable forms of a value: the full string with spaces removed,
-  // plus each later word on its own, so "athletic" finds
-  // "grey athletic shorts". Shorter forms already covered by a longer
-  // one are skipped.
   _partials(value) {
     const parts = this.normalize(value, true).split(' ');
     const partials = [];
     for (let i = 0; i < parts.length; i++) {
       const partial = parts.slice(i).join('');
-      if (!partials.some(p => p.startsWith(partial))) partials.push(partial);
+      if (partial && !partials.some(p => p.startsWith(partial))) partials.push(partial);
     }
     return partials;
   }
 
-  // Clear cached top-K only on the paths this value touches, instead of
-  // invalidating every node's cache on every change.
-  _invalidate(value) {
-    for (const partial of this._partials(value)) {
-      let node = this.root;
-      for (const ch of partial) {
-        node = node.children[ch];
-        if (!node) break;
-        node.topCache = null;
-      }
-    }
+  _changed() {
+    this.dirty = true;
+    this.prefixCache.clear();
     this.fuzzyCache.clear();
+    this.byLength = null;
   }
 
   insert(id, value, weight = 0) {
-    if (this.lookup.has(id)) this.remove(id);
     this.lookup.set(id, value);
     this.weights.set(id, weight);
-    for (const partial of this._partials(value)) {
-      let node = this.root;
-      for (const ch of partial) {
-        if (!node.children[ch]) node.children[ch] = new TrieNode();
-        node = node.children[ch];
-      }
-      if (!node.end) node.end = [];
-      node.end.push(id);
-    }
-    this._invalidate(value);
+    this._changed();
   }
 
   setWeight(id, weight) {
     if (this.lookup.has(id) && this.weights.get(id) !== weight) {
       this.weights.set(id, weight);
-      this._invalidate(this.lookup.get(id));
+      this.prefixCache.clear();
+      this.fuzzyCache.clear();
     }
   }
 
   incrementWeight(id) {
     if (this.lookup.has(id)) {
       this.weights.set(id, (this.weights.get(id) || 0) + 1);
-      this._invalidate(this.lookup.get(id));
+      this.prefixCache.clear();
+      this.fuzzyCache.clear();
     }
   }
 
@@ -95,79 +77,90 @@ class Trie {
   }
 
   remove(id) {
-    const value = this.lookup.get(id);
-    if (value === undefined) return;
-    for (const partial of this._partials(value)) {
-      this._removePartial(this.root, partial, 0, id);
-    }
+    if (!this.lookup.has(id)) return;
     this.lookup.delete(id);
     this.weights.delete(id);
-    this._invalidate(value);
+    this._changed();
   }
 
-  // Remove the id at the end of this path, then prune nodes that no
-  // longer lead to any term, so the trie does not only grow.
-  _removePartial(node, partial, depth, id) {
-    if (depth === partial.length) {
-      if (node.end) {
-        const ix = node.end.indexOf(id);
-        if (ix >= 0) node.end.splice(ix, 1);
-        if (node.end.length === 0) node.end = null;
+  _rebuild() {
+    if (!this.dirty) return;
+    const entries = [];
+    for (const [id, value] of this.lookup) {
+      for (const partial of this._partials(value)) entries.push([partial, id]);
+    }
+    entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
+    this.keys = entries.map(e => e[0]);
+    this.ids = entries.map(e => e[1]);
+    this.dirty = false;
+    // Vocabulary for fuzzy search (unique words, best term per word),
+    // built here so the first typo query does not pay for it.
+
+    const vocab = new Map(); // word -> id with highest weight
+    for (const [id, value] of this.lookup) {
+      for (const word of this.normalize(value, true).split(' ')) {
+        if (!word) continue;
+        const current = vocab.get(word);
+        if (current === undefined ||
+            (this.weights.get(id) || 0) > (this.weights.get(current) || 0)) {
+          vocab.set(word, id);
+        }
       }
-      return;
     }
-    const child = node.children[partial[depth]];
-    if (!child) return;
-    this._removePartial(child, partial, depth + 1, id);
-    if (!child.end && Object.keys(child.children).length === 0) {
-      delete node.children[partial[depth]];
+    this.vocabWords = [...vocab.keys()];
+    this.vocabIds = [...vocab.values()];
+    this.byLength = new Map();
+    for (let i = 0; i < this.vocabWords.length; i++) {
+      const len = this.vocabWords[i].length;
+      if (!this.byLength.has(len)) this.byLength.set(len, []);
+      this.byLength.get(len).push(i);
     }
+
   }
 
-  _findNode(value) {
-    let node = this.root;
-    const buffer = this.normalize(value, false);
-    for (const ch of buffer) {
-      node = node.children[ch];
-      if (!node) return null;
+  // [start, end) indexes of keys starting with prefix, via binary search.
+  _range(prefix) {
+    this._rebuild();
+    const keys = this.keys;
+    let lo = 0;
+    let hi = keys.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (keys[mid] < prefix) lo = mid + 1; else hi = mid;
     }
-    return node;
-  }
-
-  _collectIds(node) {
-    const ids = new Set();
-    const stack = [node];
-    while (stack.length) {
-      const current = stack.pop();
-      if (current.end) for (const id of current.end) ids.add(id);
-      for (const ch in current.children) stack.push(current.children[ch]);
+    const start = lo;
+    hi = keys.length;
+    const upper = prefix + '\uffff';
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (keys[mid] < upper) lo = mid + 1; else hi = mid;
     }
-    return ids;
+    return [start, lo];
   }
 
   find(value) {
-    const node = this._findNode(value);
-    return node ? Array.from(this._collectIds(node)) : [];
+    const [start, end] = this._range(this.normalize(value, false));
+    const found = new Set();
+    for (let i = start; i < end; i++) found.add(this.ids[i]);
+    return [...found];
   }
 
-  // Ranked top-K for a prefix. The first call for a prefix collects its
-  // matches once and caches the top 50 on the node; later calls are a
-  // slice until a change touches this prefix's path.
   findRanked(value, limit = 20) {
-    const node = this._findNode(value);
-    if (!node) return [];
-
-    if (node.topCache && (node.topComplete || node.topCache.length >= limit)) {
-      return node.topCache.slice(0, limit);
+    const prefix = this.normalize(value, false);
+    if (!prefix) return [];
+    const cached = this.prefixCache.get(prefix);
+    if (cached && (cached.complete || cached.top.length >= limit)) {
+      return cached.top.slice(0, limit);
     }
-
-    // Bounded selection: keep only the best cacheSize matches instead of
-    // sorting every match under the prefix (hundreds of thousands for a
-    // one-letter prefix at 1M terms).
+    const [start, end] = this._range(prefix);
     const cacheSize = Math.max(limit, 50);
     const top = [];
+    const seen = new Set();
     let matchCount = 0;
-    for (const id of this._collectIds(node)) {
+    for (let i = start; i < end; i++) {
+      const id = this.ids[i];
+      if (seen.has(id)) continue;
+      seen.add(id);
       const text = this.lookup.get(id);
       if (!text) continue;
       matchCount += 1;
@@ -177,59 +170,61 @@ class Trie {
           (weight < last.weight || (weight === last.weight && text >= last.text))) {
         continue;
       }
-      let i = top.length;
-      while (i > 0 && (top[i - 1].weight < weight ||
-             (top[i - 1].weight === weight && top[i - 1].text > text))) i -= 1;
-      top.splice(i, 0, { text, weight });
+      let j = top.length;
+      while (j > 0 && (top[j - 1].weight < weight ||
+             (top[j - 1].weight === weight && top[j - 1].text > text))) j -= 1;
+      top.splice(j, 0, { text, weight });
       if (top.length > cacheSize) top.pop();
     }
-    node.topCache = top.map(entry => entry.text);
-    node.topComplete = matchCount <= cacheSize;
-    return node.topCache.slice(0, limit);
+    const result = { top: top.map(e => e.text), complete: matchCount <= cacheSize };
+    if (this.prefixCache.size > 5000) this.prefixCache.clear();
+    this.prefixCache.set(prefix, result);
+    return result.top.slice(0, limit);
   }
 
-  // Typo-tolerant search as a Levenshtein automaton walked over the
-  // trie: each node carries one DP row, and a branch is pruned as soon
-  // as every cell in its row exceeds the max distance. That visits only
-  // plausible branches instead of scanning every word. Repeated typos
-  // are served from a small cache.
+  // Banded edit distance with early exit: returns >maxDist as soon as
+  // a whole DP row exceeds it.
+  _distance(a, b, maxDist) {
+    if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const row = [i];
+      let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + cost);
+        if (row[j] < rowMin) rowMin = row[j];
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+      prev = row;
+    }
+    return prev[b.length];
+  }
+
   findFuzzy(value, limit = 20) {
     const query = this.normalize(value, false);
     if (query.length < 3) return [];
-
     const cacheKey = `${query}:${limit}`;
     const cached = this.fuzzyCache.get(cacheKey);
     if (cached) return cached.slice();
+    this._rebuild();
 
     const maxDist = 2;
-    const matches = new Map(); // id -> best distance
-    const initialRow = Array.from({ length: query.length + 1 }, (_, i) => i);
-
-    const visit = (node, ch, prevRow) => {
-      const row = [prevRow[0] + 1];
-      let rowMin = row[0];
-      for (let i = 1; i <= query.length; i++) {
-        const cost = query[i - 1] === ch ? 0 : 1;
-        row[i] = Math.min(prevRow[i] + 1, row[i - 1] + 1, prevRow[i - 1] + cost);
-        if (row[i] < rowMin) rowMin = row[i];
-      }
-      if (node.end && row[query.length] <= maxDist) {
-        for (const id of node.end) {
-          if (!matches.has(id) || matches.get(id) > row[query.length]) {
-            matches.set(id, row[query.length]);
-          }
+    const best = new Map(); // id -> distance
+    for (let len = query.length - maxDist; len <= query.length + maxDist; len++) {
+      for (const i of this.byLength.get(len) || []) {
+        const d = this._distance(query, this.vocabWords[i], maxDist);
+        if (d <= maxDist) {
+          const id = this.vocabIds[i];
+          if (!best.has(id) || best.get(id) > d) best.set(id, d);
         }
       }
-      if (rowMin > maxDist) return;
-      for (const k in node.children) visit(node.children[k], k, row);
-    };
-    for (const k in this.root.children) visit(this.root.children[k], k, initialRow);
-
-    const scored = [...matches.entries()]
+    }
+    const scored = [...best.entries()]
       .map(([id, distance]) => ({ text: this.lookup.get(id), distance, weight: this.weights.get(id) || 0 }))
-      .filter(entry => entry.text);
+      .filter(e => e.text);
     scored.sort((a, b) => (a.distance - b.distance) || (b.weight - a.weight) || (a.text < b.text ? -1 : 1));
-    const results = scored.slice(0, limit).map(entry => entry.text);
+    const results = scored.slice(0, limit).map(e => e.text);
     if (this.fuzzyCache.size > 500) this.fuzzyCache.clear();
     this.fuzzyCache.set(cacheKey, results);
     return results.slice();

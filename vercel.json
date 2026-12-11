@@ -1,1 +1,1 @@
-{"functions": {"api/index.js": {"includeFiles": "{public,data}/**"}}, "rewrites": [{"destination": "/api", "source": "/(.*)"}], "regions": ["bom1"]}
+{"functions": {"api/index.js": {"includeFiles": "{public,data}/**"}}, "rewrites": [{"destination": "/api", "source": "/(.*)"}], "regions": ["bom1"], "buildCommand": "node scripts/build-snapshot.js"}
