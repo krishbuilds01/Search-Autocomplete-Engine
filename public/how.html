@@ -13,13 +13,13 @@
     header .name { font-weight: 600; color: #ececec; text-decoration: none; }
     nav a { color: #a1a1aa; text-decoration: none; margin-left: 20px; }
     nav a:hover, nav a.active { color: #ececec; }
-    main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 64px 32px; }
+    main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 32px; display: flex; flex-direction: column; justify-content: center; }
     h1 { font-size: 36px; font-weight: 600; letter-spacing: -0.5px; margin: 0 0 10px; }
-    .sub { color: #a1a1aa; font-size: 15px; line-height: 1.65; margin: 0 0 48px; max-width: 560px; }
+    .sub { color: #a1a1aa; font-size: 15px; line-height: 1.65; margin: 0 0 30px; max-width: 560px; }
     .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 0 72px; }
-    .step { padding: 24px 0; border-top: 1px solid #26262a; }
+    .step { padding: 18px 0; border-top: 1px solid #26262a; }
     .step h2 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
-    .step p { margin: 0; font-size: 14px; line-height: 1.7; color: #a1a1aa; }
+    .step p { margin: 0; font-size: 14px; line-height: 1.6; color: #a1a1aa; }
     .step .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: #d4d4d8; }
     footer { padding: 13px 32px; border-top: 1px solid #26262a; color: #63636b; font-size: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
     @media (max-width: 860px) { .steps { grid-template-columns: 1fr; } main { padding: 40px 20px; } header, footer { padding-left: 20px; padding-right: 20px; } }
