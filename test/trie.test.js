@@ -79,3 +79,33 @@ test('findFuzzy finds close spellings', () => {
   assert.ok(trie.findFuzzy('keybord').includes('keyboard'));
   assert.deepStrictEqual(trie.findFuzzy('zzzzzz'), []);
 });
+
+test('top-K cache refreshes after insert and remove', () => {
+  const { Trie } = require('../src/ds/trie');
+  const t = new Trie();
+  t.insert(1, 'alpha', 10);
+  t.insert(2, 'alpine', 5);
+  assert.deepStrictEqual(t.findRanked('alp'), ['alpha', 'alpine']);
+  // Second call hits the cached top-K; a new heavier word must still win.
+  assert.deepStrictEqual(t.findRanked('alp'), ['alpha', 'alpine']);
+  t.insert(3, 'alps', 99);
+  assert.strictEqual(t.findRanked('alp')[0], 'alps');
+  t.remove(3);
+  assert.deepStrictEqual(t.findRanked('alp'), ['alpha', 'alpine']);
+  t.incrementWeight(2);
+  t.incrementWeight(2);
+  t.incrementWeight(2);
+  t.incrementWeight(2);
+  t.incrementWeight(2);
+  t.incrementWeight(2);
+  assert.strictEqual(t.findRanked('alp')[0], 'alpine');
+});
+
+test('fuzzy forgets removed words', () => {
+  const { Trie } = require('../src/ds/trie');
+  const t = new Trie();
+  t.insert(1, 'giraffe', 1);
+  assert.ok(t.findFuzzy('girafe').includes('giraffe'));
+  t.remove(1);
+  assert.deepStrictEqual(t.findFuzzy('girafe'), []);
+});
