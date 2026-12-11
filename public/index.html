@@ -44,9 +44,13 @@
     }
     .search-box::placeholder { color: #63636b; }
     .search-box:focus { border-color: #b8f2a3; }
+    .search-wrap { position: relative; }
     .results-dropdown {
-      margin-top: 8px;
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
       width: 100%;
+      z-index: 10;
       background: #1c1c1f;
       border: 1px solid #2e2e33;
       border-radius: 8px;
@@ -64,7 +68,7 @@
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 16px;
-      margin-top: 28px;
+      margin: 0 0 24px;
       padding: 14px 0;
       border-top: 1px solid #26262a;
       border-bottom: 1px solid #26262a;
@@ -104,15 +108,18 @@
     <h1>Autocomplete</h1>
     <p class="sub">Prefix search over an in-memory Trie, ranked by how often terms are picked. Typo-tolerant — try “computter”.</p>
 
-    <input type="text" class="search-box" id="searchInput" placeholder="Start typing" autocomplete="off">
-    <div class="results-dropdown" id="resultsBox"></div>
-
     <div class="stats">
       <div class="stat"><div class="label">Terms</div><div class="value mint" id="statTerms">—</div></div>
       <div class="stat"><div class="label">Latency</div><div class="value" id="statLatency">—</div></div>
       <div class="stat"><div class="label">Served from</div><div class="value" id="statSource">—</div></div>
       <div class="stat"><div class="label">Match</div><div class="value" id="statMatch">—</div></div>
     </div>
+
+    <div class="search-wrap">
+      <input type="text" class="search-box" id="searchInput" placeholder="Start typing" autocomplete="off">
+      <div class="results-dropdown" id="resultsBox"></div>
+    </div>
+
 
     <p class="meta" id="metaLine"></p>
     <div class="links-row" id="trendingBox"></div>
