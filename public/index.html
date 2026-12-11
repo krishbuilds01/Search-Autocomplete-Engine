@@ -90,12 +90,12 @@
     .links-row { margin-top: 12px; font-size: 13px; color: #63636b; }
     .links-row a { color: #a1a1aa; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 12px; }
     .links-row a:hover { color: #ececec; }
-    .response { margin-top: 20px; }
+    .response { margin-top: 0; }
     .response h2, .side h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
     pre {
       margin: 0;
       padding: 14px 16px;
-      max-height: 142px;
+      max-height: 176px;
       overflow: hidden;
       background: #1a1a1d;
       border: 1px solid #26262a;
@@ -108,12 +108,12 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .side section { margin-bottom: 22px; }
+    .side section { margin-bottom: 18px; }
     .row {
       display: flex;
       justify-content: space-between;
       gap: 24px;
-      padding: 7px 0;
+      padding: 6px 0;
       border-bottom: 1px solid #26262a;
       font-size: 13px;
     }
@@ -135,6 +135,20 @@
     @media (min-width: 861px) {
       body { height: 100vh; overflow: hidden; }
       main { min-height: 0; }
+      .side {
+        max-height: calc(100vh - 170px);
+        overflow-y: auto;
+        padding-right: 14px;
+        scrollbar-width: thin;
+        scrollbar-color: #2e2e33 transparent;
+      }
+      .side .response {
+        position: sticky;
+        top: 0;
+        background: #131315;
+        padding-bottom: 18px;
+        z-index: 2;
+      }
     }
     @media (max-width: 860px) {
       main { grid-template-columns: 1fr; gap: 56px; padding-top: 40px; }
@@ -178,15 +192,16 @@
       <div class="links-row" id="trendingBox"></div>
       <div class="links-row" id="recentBox"></div>
 
-      <div class="response">
+    </div>
+
+    <div class="side">
+
+      <section class="response">
         <h2>Last response</h2>
         <pre id="responseBox">GET /autocomplete?q=compu
 
 Type above and the raw API response shows here.</pre>
-      </div>
-    </div>
-
-    <div class="side">
+      </section>
       <section>
         <h2>How it works</h2>
         <div class="row"><span class="k">Index</span><span class="v">Trie, top-K cached per node</span></div>
@@ -213,6 +228,7 @@ Type above and the raw API response shows here.</pre>
         <div class="row"><span class="k">Scale test</span><span class="v">1M terms, ~25 ms fuzzy</span></div>
         <div class="row"><span class="k">Tests</span><span class="v">24, CI on every push</span></div>
       </section>
+
     </div>
   </main>
 
