@@ -105,7 +105,7 @@ MongoDB on `localhost:27017` gives the full dataset; without it the app falls ba
 npm test
 ```
 
-22 tests: unit tests for the Trie (ranking, top-K cache invalidation, fuzzy search, weights) and integration tests that boot the real server and exercise the API end to end. The integration tests use a prefix that exists in neither the seeded dataset nor the fallback list, so they pass the same with MongoDB (CI) and without it (a fresh clone). CI runs both, plus a Docker build, on every push.
+23 tests: unit tests for the Trie (ranking, top-K cache invalidation, fuzzy search, weights) and integration tests that boot the real server and exercise the API end to end. The integration tests use a prefix that exists in neither the seeded dataset nor the fallback list, so they pass the same with MongoDB (CI) and without it (a fresh clone). CI runs both, plus a Docker build, on every push.
 
 ## Stack
 
