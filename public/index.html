@@ -119,7 +119,6 @@
     .links-row a:hover { color: #ececec; }
     .response { margin-top: 0; }
     .side h2 { font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; margin: 0 0 9px; }
-    .side h2 .idx { color: #b8f2a3; font-size: 12px; letter-spacing: 0; display: inline-block; width: 30px; }
     pre {
       margin: 0;
       padding: 14px 16px;
@@ -212,7 +211,7 @@
 
     <div class="side">
       <section>
-        <h2><span class="idx">01</span>How it works</h2>
+        <h2>How it works</h2>
         <div class="row"><span class="k">Index</span><span class="v">Sorted array, top-K per prefix</span></div>
         <div class="row"><span class="k">Ranking</span><span class="v">Frequency seed + pick count</span></div>
         <div class="row"><span class="k">Cache</span><span class="v">Memory L1, Redis L2 background</span></div>
@@ -221,7 +220,7 @@
         <div class="row"><span class="k">Region</span><span class="v">Vercel bom1 (Mumbai)</span></div>
       </section>
       <section>
-        <h2><span class="idx">02</span>API</h2>
+        <h2>API</h2>
         <div class="row"><span class="mono"><span class="method">GET</span> /autocomplete?q=</span><span class="v">Suggestions</span></div>
         <div class="row"><span class="mono"><span class="method">POST</span> /track</span><span class="v">Record a pick</span></div>
         <div class="row"><span class="mono"><span class="method">GET</span> /trending</span><span class="v">Most picked</span></div>
@@ -229,7 +228,7 @@
         <div class="row"><span class="mono"><span class="method">GET</span> /stats</span><span class="v">Cache + latency</span></div>
       </section>
       <section>
-        <h2><span class="idx">03</span>Measured</h2>
+        <h2>Measured</h2>
         <div class="row"><span class="k">Throughput</span><span class="v">7,237 req/s, 50 concurrent</span></div>
         <div class="row"><span class="k">Single client</span><span class="v">0.21 ms average</span></div>
         <div class="row"><span class="k">Scale test</span><span class="v">1M terms, 195 MB heap</span></div>
