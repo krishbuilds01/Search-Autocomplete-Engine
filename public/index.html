@@ -34,11 +34,23 @@
       max-width: 1080px;
       margin: 0 auto;
       padding: 28px 32px 20px;
+      display: block;
+    }
+    .top-grid {
       display: grid;
       grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
       gap: 56px;
       align-items: start;
     }
+    .below {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 56px;
+      margin-top: 72px;
+      padding-top: 48px;
+      border-top: 1px solid #26262a;
+    }
+    .below h2 { font-size: 14px; font-weight: 600; margin: 0 0 14px; }
     h1 { font-size: 30px; font-weight: 600; margin: 0 0 8px; }
     .sub { color: #a1a1aa; font-size: 14px; line-height: 1.6; margin: 0 0 26px; max-width: 520px; }
     .stats {
@@ -138,7 +150,8 @@
       .left { position: sticky; top: 32px; }
     }
     @media (max-width: 860px) {
-      main { grid-template-columns: 1fr; gap: 56px; padding-top: 40px; }
+      .top-grid, .below { grid-template-columns: 1fr; gap: 48px; }
+      main { padding-top: 40px; }
     }
     @media (max-width: 560px) {
       .stats { grid-template-columns: repeat(2, 1fr); }
@@ -159,6 +172,7 @@
   </header>
 
   <main>
+    <div class="top-grid">
     <div class="left">
       <h1>Autocomplete</h1>
       <p class="sub">Prefix search over an in-memory Trie, ranked by how often terms are picked. Typo-tolerant — try “computter”.</p>
@@ -189,6 +203,15 @@
 
 Type above and the raw API response shows here.</pre>
       </section>
+
+
+
+    </div>
+
+    </div>
+
+    <div class="below">
+      <div>
       <section>
         <h2>How it works</h2>
         <div class="row"><span class="k">Index</span><span class="v">Trie, top-K cached per node</span></div>
@@ -198,7 +221,8 @@ Type above and the raw API response shows here.</pre>
         <div class="row"><span class="k">Storage</span><span class="v">MongoDB, reloaded every 5 min</span></div>
         <div class="row"><span class="k">Region</span><span class="v">Vercel bom1 (Mumbai)</span></div>
       </section>
-
+      </div>
+      <div>
       <section>
         <h2>API</h2>
         <div class="row"><span class="mono"><span class="method">GET</span> /autocomplete?q=</span><span class="v">Suggestions</span></div>
@@ -207,7 +231,8 @@ Type above and the raw API response shows here.</pre>
         <div class="row"><span class="mono"><span class="method">GET</span> /health</span><span class="v">Dataset + connections</span></div>
         <div class="row"><span class="mono"><span class="method">GET</span> /stats</span><span class="v">Cache + latency counters</span></div>
       </section>
-
+      </div>
+      <div>
       <section>
         <h2>Measured</h2>
         <div class="row"><span class="k">Throughput</span><span class="v">7,577 req/s, 50 concurrent</span></div>
@@ -215,7 +240,7 @@ Type above and the raw API response shows here.</pre>
         <div class="row"><span class="k">Scale test</span><span class="v">1M terms, ~25 ms fuzzy</span></div>
         <div class="row"><span class="k">Tests</span><span class="v">24, CI on every push</span></div>
       </section>
-
+      </div>
     </div>
   </main>
 
