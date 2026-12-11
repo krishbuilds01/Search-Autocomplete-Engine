@@ -130,3 +130,10 @@ test('health and stats respond', async () => {
   assert.ok(stats.tracks >= 3);
   assert.ok(stats.avgLatencyMs >= 0);
 });
+
+test('demo page has the elements its script expects', async () => {
+  const html = await (await fetch(`${BASE}/`)).text();
+  for (const id of ['searchInput', 'resultsBox', 'metaLine', 'trendingBox']) {
+    assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
+  }
+});
