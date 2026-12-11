@@ -17,6 +17,8 @@ const app = express();
 // which would put every visitor in one rate-limit bucket.
 if (process.env.VERCEL || process.env.RENDER) app.set('trust proxy', 1);
 
+app.disable('x-powered-by');
+app.disable('etag');
 app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
 app.use(express.json({ limit: '10kb' }));
 
@@ -75,6 +77,21 @@ app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+// L1 cache: repeat queries answer from memory with no network hop.
+// Redis is L2, shared across instances, checked only on an L1 miss.
+const l1Cache = new Map(); // key -> { data, fuzzy, expires }
+const L1_TTL_MS = 60 * 1000;
+const l1Get = (key) => {
+  const hit = l1Cache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expires) { l1Cache.delete(key); return null; }
+  return hit;
+};
+const l1Set = (key, data, fuzzy) => {
+  if (l1Cache.size >= 2000) l1Cache.delete(l1Cache.keys().next().value);
+  l1Cache.set(key, { data, fuzzy, expires: Date.now() + L1_TTL_MS });
+};
+
 const stats = { requests: 0, cacheHits: 0, cacheMisses: 0, fuzzyServed: 0, tracks: 0, latencyTotalMs: 0, latencyCount: 0 };
 const trending = new Map(); // value -> picks since this instance started
 const startedAt = Date.now();
@@ -118,7 +135,7 @@ const loadFallbackWords = (target) => {
 
 const loadFromDb = async (target) => {
   await connectDB();
-  const items = await Item.find({});
+  const items = await Item.find({}).select('itemId value searchCount').lean();
   let loaded = 0;
   for (const item of items) {
     if (isBlocked(item.value)) continue;
@@ -126,6 +143,25 @@ const loadFromDb = async (target) => {
     loaded += 1;
   }
   console.log(`Loaded ${loaded} items into Trie`);
+  return loaded;
+};
+
+// Frequency-ranked vocabulary beyond the main dataset, bundled with the
+// app. Weight below 1 keeps every tracked/main term ahead of these;
+// they only fill prefixes the main dataset does not cover. Duplicates
+// of existing terms are skipped so suggestions never repeat.
+const loadExtraTerms = (target) => {
+  const existing = new Set([...target.lookup.values()].map((v) => v.toLowerCase()));
+  const words = fs
+    .readFileSync(path.join(__dirname, '..', 'data', 'extra-terms.txt'), 'utf-8')
+    .split('\n').map((w) => w.trim()).filter(Boolean);
+  let loaded = 0;
+  words.forEach((word, rank) => {
+    if (existing.has(word) || isBlocked(word)) return;
+    target.insert(2000000 + rank, word, 1 - rank / (words.length + 1));
+    loaded += 1;
+  });
+  console.log(`Loaded ${loaded} extra terms into Trie`);
   return loaded;
 };
 
@@ -144,6 +180,7 @@ const initializeTrie = () => {
           loadFallbackWords(fresh);
         }
       }
+      loadExtraTerms(fresh);
       trie = fresh;
       warmShortPrefixes();
       lastLoadedAt = Date.now();
@@ -170,6 +207,7 @@ const refreshTrieIfStale = () => {
     try {
       const fresh = new Trie();
       await loadFromDb(fresh);
+      loadExtraTerms(fresh);
       trie = fresh;
       warmShortPrefixes();
       lastLoadedAt = Date.now();
@@ -202,6 +240,7 @@ const deleteByPattern = async (pattern) => {
 };
 
 const clearAutocompleteCache = async () => {
+  l1Cache.clear();
   if (!isRedisConnected()) return;
   try {
     await deleteByPattern('ac:*');
@@ -211,6 +250,11 @@ const clearAutocompleteCache = async () => {
 };
 
 const clearCacheForWord = async (word) => {
+  const normalizedWord = trie.normalize(word, false);
+  for (const key of l1Cache.keys()) {
+    const prefix = key.split(':')[1] || '';
+    if (normalizedWord.startsWith(prefix)) l1Cache.delete(key);
+  }
   if (!isRedisConnected()) return;
   try {
     const normalized = trie.normalize(word, false);
@@ -224,26 +268,14 @@ const clearCacheForWord = async (word) => {
   }
 };
 
-// Fixed-window rate limit. Redis-backed when Redis is up, so the limit
-// is shared across instances; in-memory otherwise.
+// Fixed-window rate limit, in memory. It used to go through Redis so
+// the limit was shared across instances, but that put a network round
+// trip on every request; per-instance limits are the right trade for
+// a demo-scale API. (A shared limit belongs in a gateway, not here.)
 const rateLimit = (name, maxRequests, windowMs) => {
   const hits = new Map();
-  return async (req, res, next) => {
+  return (req, res, next) => {
     const key = req.ip || 'unknown';
-    if (isRedisConnected()) {
-      try {
-        const windowStart = Math.floor(Date.now() / windowMs);
-        const redisKey = `rl:${name}:${key}:${windowStart}`;
-        const count = await redisClient.incr(redisKey);
-        if (count === 1) await redisClient.expire(redisKey, Math.ceil(windowMs / 1000));
-        if (count > maxRequests) {
-          return res.status(429).json({ error: 'Too many requests, slow down' });
-        }
-        return next();
-      } catch (error) {
-        console.error('Redis rate limit error, using memory:', error.message);
-      }
-    }
     const now = Date.now();
     if (hits.size > 5000) { // sweep expired entries so the map can't grow forever
       for (const [k, entry] of hits) {
@@ -293,6 +325,12 @@ app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res
   stats.requests += 1;
   const cacheKey = `ac:${trie.normalize(q, false)}:${limit}`;
 
+  const l1 = l1Get(cacheKey);
+  if (l1) {
+    stats.cacheHits += 1;
+    return res.json({ source: 'memory', fuzzy: l1.fuzzy, data: l1.data });
+  }
+
   if (isRedisConnected()) {
     try {
       const cachedResult = await redisClient.get(cacheKey);
@@ -300,8 +338,10 @@ app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res
         stats.cacheHits += 1;
         const parsed = JSON.parse(cachedResult);
         // Older cache entries were a bare array with no fuzzy flag.
-        if (Array.isArray(parsed)) return res.json({ source: 'redis', fuzzy: false, data: parsed });
-        return res.json({ source: 'redis', fuzzy: parsed.fuzzy, data: parsed.data });
+        const data = Array.isArray(parsed) ? parsed : parsed.data;
+        const fuzzy = Array.isArray(parsed) ? false : parsed.fuzzy;
+        l1Set(cacheKey, data, fuzzy);
+        return res.json({ source: 'redis', fuzzy, data });
       }
     } catch (error) {
       console.error('Redis get error', error);
@@ -318,12 +358,11 @@ app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res
     if (fuzzy) stats.fuzzyServed += 1;
   }
 
+  l1Set(cacheKey, results, fuzzy);
   if (isRedisConnected()) {
-    try {
-      await redisClient.setEx(cacheKey, 60, JSON.stringify({ data: results, fuzzy }));
-    } catch (error) {
-      console.error('Redis setEx error', error);
-    }
+    // Fire and forget: the response must not wait on a cache write.
+    redisClient.setEx(cacheKey, 60, JSON.stringify({ data: results, fuzzy }))
+      .catch((error) => console.error('Redis setEx error', error));
   }
 
   return res.json({ source: 'trie', fuzzy, data: results });
@@ -358,10 +397,21 @@ app.post('/track', rateLimit('track', RATE_LIMIT, 60 * 1000), async (req, res) =
         { returnDocument: 'after' }
       );
       if (!item) {
-        return res.status(404).json({ error: 'Item not found' });
+        // Bundled extra terms are not in MongoDB; track them in memory.
+        let found = false;
+        for (const [id, word] of trie.lookup) {
+          if (word === value) {
+            trie.incrementWeight(id);
+            searchCount = trie.getWeight(id);
+            found = true;
+            break;
+          }
+        }
+        if (!found) return res.status(404).json({ error: 'Item not found' });
+      } else {
+        trie.setWeight(item.itemId, item.searchCount);
+        searchCount = item.searchCount;
       }
-      trie.setWeight(item.itemId, item.searchCount);
-      searchCount = item.searchCount;
     }
     stats.tracks += 1;
     if (trending.size > 1000 && !trending.has(value)) {
@@ -506,11 +556,20 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 
 if (require.main === module) {
-  initializeTrie().then(() => {
-    app.listen(PORT, () => {
-      console.log(`Server running on port ${PORT}`);
+  // WORKERS>1 forks cluster workers (each with its own trie) for
+  // multi-core throughput on a long-lived host. Serverless ignores it.
+  const workers = Number(process.env.WORKERS) || 1;
+  const cluster = require('cluster');
+  if (workers > 1 && cluster.isPrimary) {
+    for (let i = 0; i < workers; i++) cluster.fork();
+    cluster.on('exit', () => cluster.fork());
+  } else {
+    initializeTrie().then(() => {
+      app.listen(PORT, () => {
+        console.log(`Server running on port ${PORT}`);
+      });
     });
-  });
+  }
 }
 
 module.exports = app;

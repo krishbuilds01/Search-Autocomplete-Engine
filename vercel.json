@@ -1,1 +1,1 @@
-{"functions":{"api/index.js":{"includeFiles":"{public,data}/**"}},"rewrites":[{"destination":"/api","source":"/(.*)"}]}
+{"functions": {"api/index.js": {"includeFiles": "{public,data}/**"}}, "rewrites": [{"destination": "/api", "source": "/(.*)"}], "regions": ["bom1"]}

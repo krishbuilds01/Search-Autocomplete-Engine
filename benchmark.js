@@ -76,7 +76,7 @@ async function runBenchmark() {
       if (result.success) {
         successCount += 1;
         latencies.push(result.latency);
-        if (result.source === 'redis') hits += 1;
+        if (result.source === 'redis' || result.source === 'memory') hits += 1;
         else misses += 1;
         if (result.fuzzy) fuzzy += 1;
       } else {
@@ -108,8 +108,8 @@ async function runBenchmark() {
   console.log(`50th Percentile:     ${percentile(0.5)} ms`);
   console.log(`95th Percentile:     ${percentile(0.95)} ms`);
   console.log(`99th Percentile:     ${percentile(0.99)} ms`);
-  console.log(`Redis Cache Hits:    ${hits}`);
-  console.log(`Redis Cache Misses:  ${misses}`);
+  console.log(`Cache Hits (L1+L2):    ${hits}`);
+  console.log(`Cache Misses:        ${misses}`);
   console.log(`Cache Hit Rate:      ${hitRate}%`);
   console.log(`Fuzzy Served:        ${fuzzy}`);
   console.log('===================================================');

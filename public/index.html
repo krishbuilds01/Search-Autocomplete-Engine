@@ -169,7 +169,7 @@
           const count = json.data ? json.data.length : 0;
           metaLine.textContent = `${count} suggestions · ${ms} ms · served from ${json.source}${json.fuzzy ? ' · typo-tolerant match' : ''}`;
           statLatency.textContent = `${ms} ms`;
-          statSource.textContent = json.source === 'redis' ? 'Redis' : 'Trie';
+          statSource.textContent = json.source === 'redis' ? 'Redis' : json.source === 'memory' ? 'Memory' : 'Trie';
           statMatch.textContent = json.fuzzy ? 'Fuzzy' : 'Prefix';
 
           if (json.data && json.data.length > 0) {
