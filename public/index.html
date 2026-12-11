@@ -40,8 +40,9 @@
       display: grid;
       grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
       gap: 72px;
-      align-items: center;
+      align-items: start;
       height: calc(100vh - 150px);
+      padding-top: 4vh;
     }
     .scroll-hint {
       margin-top: 56px;
@@ -117,7 +118,7 @@
     .links-row a { color: #a1a1aa; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 12px; }
     .links-row a:hover { color: #ececec; }
     .response { margin-top: 0; }
-    .side h2 { font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; margin: 0 0 12px; display: flex; align-items: baseline; gap: 10px; }
+    .side h2 { font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; margin: 0 0 9px; display: flex; align-items: baseline; gap: 10px; }
     .side h2 .idx { color: #b8f2a3; font-size: 12px; letter-spacing: 0; }
     .side h2::after { content: ""; flex: 1; border-top: 1px solid #26262a; }
     pre {
@@ -134,13 +135,13 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .side section { margin-bottom: 30px; }
+    .side section { margin-bottom: 22px; }
     .side section:last-child { margin-bottom: 0; }
     .row {
       display: flex;
       justify-content: space-between;
       gap: 24px;
-      padding: 9px 0;
+      padding: 7px 0;
       border-bottom: 1px solid #26262a;
       font-size: 13px;
     }
