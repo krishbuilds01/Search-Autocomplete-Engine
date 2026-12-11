@@ -91,25 +91,42 @@ let lastLoadedAt = 0;
 let refreshing = null;
 const REFRESH_MS = Number(process.env.TRIE_REFRESH_MS) || 5 * 60 * 1000;
 
+// Adult/profane terms from the word lists never enter the trie, so they
+// can never appear as suggestions in the demo.
+const blocklist = new Set(
+  fs.readFileSync(path.join(__dirname, '..', 'data', 'blocklist.txt'), 'utf-8')
+    .split('\n').map((w) => w.trim()).filter(Boolean)
+);
+const isBlocked = (value) =>
+  value.toLowerCase().split(/\s+/).some((word) => blocklist.has(word));
+
 const loadFallbackWords = (target) => {
   const words = fs
     .readFileSync(path.join(__dirname, '..', 'data', 'frequent-words.txt'), 'utf-8')
     .split('\n')
     .map((w) => w.trim())
     .filter(Boolean);
-  words.forEach((word, rank) => target.insert(rank + 1, word, words.length - rank));
-  console.log(`Loaded ${words.length} fallback words into Trie`);
-  return words.length;
+  let loaded = 0;
+  words.forEach((word, rank) => {
+    if (isBlocked(word)) return;
+    target.insert(rank + 1, word, words.length - rank);
+    loaded += 1;
+  });
+  console.log(`Loaded ${loaded} fallback words into Trie`);
+  return loaded;
 };
 
 const loadFromDb = async (target) => {
   await connectDB();
   const items = await Item.find({});
+  let loaded = 0;
   for (const item of items) {
+    if (isBlocked(item.value)) continue;
     target.insert(item.itemId, item.value, item.searchCount || 0);
+    loaded += 1;
   }
-  console.log(`Loaded ${items.length} items into Trie`);
-  return items.length;
+  console.log(`Loaded ${loaded} items into Trie`);
+  return loaded;
 };
 
 const initializeTrie = () => {
@@ -128,10 +145,19 @@ const initializeTrie = () => {
         }
       }
       trie = fresh;
+      warmShortPrefixes();
       lastLoadedAt = Date.now();
     })();
   }
   return ready;
+};
+
+// One-letter prefixes have the biggest match sets and the slowest first
+// (cold) query, so pay that cost at startup instead of on a user request.
+const warmShortPrefixes = () => {
+  for (const ch of 'abcdefghijklmnopqrstuvwxyz0123456789') {
+    trie.findRanked(ch, 50);
+  }
 };
 
 // Other instances (Vercel) have their own trie, so a /track or /items
@@ -145,6 +171,7 @@ const refreshTrieIfStale = () => {
       const fresh = new Trie();
       await loadFromDb(fresh);
       trie = fresh;
+      warmShortPrefixes();
       lastLoadedAt = Date.now();
     } catch (error) {
       console.error('Trie refresh failed, keeping current trie:', error.message);
@@ -311,6 +338,9 @@ app.post('/track', rateLimit('track', RATE_LIMIT, 60 * 1000), async (req, res) =
   if (!isValidValue(value)) {
     return res.status(400).json({ error: 'Missing value in body' });
   }
+  if (isBlocked(value)) {
+    return res.status(404).json({ error: 'Item not found' });
+  }
 
   try {
     let searchCount;
@@ -405,6 +435,9 @@ app.post('/items', requireAdmin, async (req, res) => {
   }
   if (!isValidValue(value)) {
     return res.status(400).json({ error: 'value must be a non-empty string (max 128 chars)' });
+  }
+  if (isBlocked(value)) {
+    return res.status(400).json({ error: 'value is on the blocklist' });
   }
 
   const id = Number(itemId);
