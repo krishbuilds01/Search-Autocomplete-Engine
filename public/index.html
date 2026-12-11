@@ -41,7 +41,7 @@
       grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
       gap: 56px;
       align-items: center;
-      min-height: calc(100vh - 150px);
+      height: calc(100vh - 150px);
     }
     .scroll-hint {
       margin-top: 56px;
@@ -49,18 +49,22 @@
       color: #4b4b52;
     }
     .below {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 64px;
-      align-items: start;
       min-height: 100vh;
-      align-content: center;
-      margin-top: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 64px;
       padding: 72px 0;
       border-top: 1px solid #26262a;
     }
-    .below h2 { font-size: 20px; font-weight: 600; margin: 0 0 22px; }
-    .below .row { padding: 13px 0; font-size: 14px; }
+    .below h2 { font-size: 20px; font-weight: 600; margin: 0 0 24px; }
+    .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 64px; }
+    .step { display: flex; gap: 18px; padding: 16px 0; border-bottom: 1px solid #26262a; }
+    .step .n { color: #b8f2a3; font-weight: 600; font-size: 14px; padding-top: 2px; }
+    .step h3 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+    .step p { margin: 0; font-size: 13.5px; line-height: 1.6; color: #a1a1aa; }
+    .cols { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 64px; align-items: start; }
+    .below .row { padding: 12px 0; font-size: 14px; }
     h1 { font-size: 30px; font-weight: 600; margin: 0 0 8px; }
     .sub { color: #a1a1aa; font-size: 14px; line-height: 1.6; margin: 0 0 26px; max-width: 520px; }
     .stats {
@@ -97,7 +101,7 @@
       background: #1a1a1d;
       border: 1px solid #2e2e33;
       border-radius: 10px;
-      max-height: 300px;
+      max-height: 264px;
       overflow-y: auto;
       display: none;
       padding: 5px;
@@ -113,7 +117,7 @@
     .links-row a { color: #a1a1aa; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 12px; }
     .links-row a:hover { color: #ececec; }
     .response { margin-top: 0; }
-    .response h2, .side h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+    .side h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
     pre {
       margin: 0;
       padding: 14px 16px;
@@ -128,12 +132,13 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .side section { margin-bottom: 18px; }
+    .side section { margin-bottom: 26px; }
+    .side section:last-child { margin-bottom: 0; }
     .row {
       display: flex;
       justify-content: space-between;
       gap: 24px;
-      padding: 6px 0;
+      padding: 8px 0;
       border-bottom: 1px solid #26262a;
       font-size: 13px;
     }
@@ -158,7 +163,7 @@
       .left { position: sticky; top: 32px; }
     }
     @media (max-width: 860px) {
-      .top-grid, .below { grid-template-columns: 1fr; gap: 48px; }
+      .top-grid, .steps, .cols { grid-template-columns: 1fr; gap: 8px; }
       main { padding-top: 40px; }
     }
     @media (max-width: 560px) {
@@ -200,57 +205,38 @@
       <p class="meta" id="metaLine"></p>
       <div class="links-row" id="trendingBox"></div>
       <div class="links-row" id="recentBox"></div>
-      <p class="scroll-hint">Scroll for how it works ↓</p>
 
     </div>
 
     <div class="side">
-
-      <section class="response">
-        <h2>Last response</h2>
-        <pre id="responseBox">GET /autocomplete?q=compu
-
-Type above and the raw API response shows here.</pre>
-      </section>
-
-
-
-    </div>
-
-    </div>
-
-    <div class="below">
-      <div>
       <section>
         <h2>How it works</h2>
-        <div class="row"><span class="k">Index</span><span class="v">Trie, top-K cached per node</span></div>
-        <div class="row"><span class="k">Ranking</span><span class="v">Pick count, then frequency rank</span></div>
-        <div class="row"><span class="k">Cache</span><span class="v">Memory L1 → Redis L2, 60s TTL</span></div>
-        <div class="row"><span class="k">Typo fallback</span><span class="v">Edit distance ≤ 2, automaton over Trie</span></div>
-        <div class="row"><span class="k">Storage</span><span class="v">MongoDB, reloaded every 5 min</span></div>
+        <div class="row"><span class="k">Index</span><span class="v">Sorted array, top-K per prefix</span></div>
+        <div class="row"><span class="k">Ranking</span><span class="v">Frequency seed + pick count</span></div>
+        <div class="row"><span class="k">Cache</span><span class="v">Memory L1, Redis L2 background</span></div>
+        <div class="row"><span class="k">Typo fallback</span><span class="v">Edit distance ≤ 2</span></div>
+        <div class="row"><span class="k">Storage</span><span class="v">MongoDB + deploy snapshot</span></div>
         <div class="row"><span class="k">Region</span><span class="v">Vercel bom1 (Mumbai)</span></div>
       </section>
-      </div>
-      <div>
       <section>
         <h2>API</h2>
         <div class="row"><span class="mono"><span class="method">GET</span> /autocomplete?q=</span><span class="v">Suggestions</span></div>
         <div class="row"><span class="mono"><span class="method">POST</span> /track</span><span class="v">Record a pick</span></div>
         <div class="row"><span class="mono"><span class="method">GET</span> /trending</span><span class="v">Most picked</span></div>
         <div class="row"><span class="mono"><span class="method">GET</span> /health</span><span class="v">Dataset + connections</span></div>
-        <div class="row"><span class="mono"><span class="method">GET</span> /stats</span><span class="v">Cache + latency counters</span></div>
+        <div class="row"><span class="mono"><span class="method">GET</span> /stats</span><span class="v">Cache + latency</span></div>
       </section>
-      </div>
-      <div>
       <section>
         <h2>Measured</h2>
         <div class="row"><span class="k">Throughput</span><span class="v">7,237 req/s, 50 concurrent</span></div>
         <div class="row"><span class="k">Single client</span><span class="v">0.21 ms average</span></div>
-        <div class="row"><span class="k">Scale test</span><span class="v">1M terms, 195 MB heap, ~10 ms fuzzy</span></div>
-        <div class="row"><span class="k">Tests</span><span class="v">24, CI on every push</span></div>
+        <div class="row"><span class="k">Scale test</span><span class="v">1M terms, 195 MB heap</span></div>
+        <div class="row"><span class="k">Tests</span><span class="v">24, 97% coverage, CI</span></div>
       </section>
-      </div>
     </div>
+
+    </div>
+
   </main>
 
   <footer>
@@ -268,7 +254,6 @@ Type above and the raw API response shows here.</pre>
     const statLatency = document.getElementById('statLatency');
     const statSource = document.getElementById('statSource');
     const statMatch = document.getElementById('statMatch');
-    const responseBox = document.getElementById('responseBox');
 
     let debounceTimer;
     let inFlight = null; // AbortController for the current request
@@ -301,7 +286,6 @@ Type above and the raw API response shows here.</pre>
           statLatency.textContent = `${ms} ms`;
           statSource.textContent = json.source === 'redis' ? 'Redis' : json.source === 'memory' ? 'Memory' : 'Trie';
           statMatch.textContent = json.fuzzy ? 'Fuzzy' : 'Prefix';
-          responseBox.textContent = `GET /autocomplete?q=${query}\n${ms} ms · source: ${json.source} · fuzzy: ${json.fuzzy}\n\n${JSON.stringify({ ...json, data: (json.data || []).slice(0, 5) }, null, 2)}${(json.data || []).length > 5 ? '\n  … ' + (json.data.length - 5) + ' more' : ''}`;
 
           if (json.data && json.data.length > 0) {
             renderResults(json.data, query);
