@@ -1,10 +1,12 @@
 class TrieNode {
   constructor() {
     this.children = {};
-    this.ids = new Set();
-    // Cached top-K for this prefix, valid only for one trie version.
-    this.topCache = null;
-    this.topVersion = -1;
+    // Ids of terms ending exactly at this node. Ids used to be stored at
+    // every node on the path, which cost hundreds of MB at 100k terms;
+    // terminal-only storage plus the cached top-K below keeps prefix
+    // search fast without that memory.
+    this.end = null;
+    this.topCache = null; // cached ranked top-K for this prefix
     this.topComplete = false;
   }
 }
@@ -14,11 +16,7 @@ class Trie {
     this.root = new TrieNode();
     this.lookup = new Map(); // id -> string
     this.weights = new Map(); // id -> popularity weight
-    this.normalized = new Map(); // id -> normalized string (for fuzzy)
-    this.byLength = new Map(); // normalized length -> Set of ids (for fuzzy)
-    this.version = 0; // bumped on every change, invalidates top-K caches
-    this.fuzzyCache = new Map(); // query -> results, cleared on version change
-    this.fuzzyCacheVersion = -1;
+    this.fuzzyCache = new Map(); // query -> results, cleared on any change
   }
 
   normalize(value, preserveSpaces) {
@@ -34,36 +32,61 @@ class Trie {
     return result;
   }
 
-  insert(id, value, weight = 0) {
-    if (this.lookup.has(id)) {
-      const oldValue = this.lookup.get(id);
-      this.remove(id, oldValue);
+  // The searchable forms of a value: the full string with spaces removed,
+  // plus each later word on its own, so "athletic" finds
+  // "grey athletic shorts". Shorter forms already covered by a longer
+  // one are skipped.
+  _partials(value) {
+    const parts = this.normalize(value, true).split(' ');
+    const partials = [];
+    for (let i = 0; i < parts.length; i++) {
+      const partial = parts.slice(i).join('');
+      if (!partials.some(p => p.startsWith(partial))) partials.push(partial);
     }
+    return partials;
+  }
+
+  // Clear cached top-K only on the paths this value touches, instead of
+  // invalidating every node's cache on every change.
+  _invalidate(value) {
+    for (const partial of this._partials(value)) {
+      let node = this.root;
+      for (const ch of partial) {
+        node = node.children[ch];
+        if (!node) break;
+        node.topCache = null;
+      }
+    }
+    this.fuzzyCache.clear();
+  }
+
+  insert(id, value, weight = 0) {
+    if (this.lookup.has(id)) this.remove(id);
     this.lookup.set(id, value);
     this.weights.set(id, weight);
-    const normalized = this.normalize(value, false);
-    this.normalized.set(id, normalized);
-    if (!this.byLength.has(normalized.length)) {
-      this.byLength.set(normalized.length, new Set());
+    for (const partial of this._partials(value)) {
+      let node = this.root;
+      for (const ch of partial) {
+        if (!node.children[ch]) node.children[ch] = new TrieNode();
+        node = node.children[ch];
+      }
+      if (!node.end) node.end = [];
+      node.end.push(id);
     }
-    this.byLength.get(normalized.length).add(id);
-    this._process(id, value, (currentId, partial) => {
-        this._insertPartial(currentId, partial);
-    });
-    this.version += 1;
+    this._invalidate(value);
   }
 
   setWeight(id, weight) {
     if (this.lookup.has(id) && this.weights.get(id) !== weight) {
       this.weights.set(id, weight);
-      this.version += 1;
+      this._invalidate(this.lookup.get(id));
     }
   }
 
   incrementWeight(id) {
     if (this.lookup.has(id)) {
       this.weights.set(id, (this.weights.get(id) || 0) + 1);
-      this.version += 1;
+      this._invalidate(this.lookup.get(id));
     }
   }
 
@@ -71,169 +94,146 @@ class Trie {
     return this.weights.get(id) || 0;
   }
 
-  _insertPartial(id, value) {
-    let node = this.root;
-    for (let i = 0; i < value.length; i++) {
-      const char = value[i];
-      if (!node.children[char]) {
-        node.children[char] = new TrieNode();
-      }
-      node = node.children[char];
-      node.ids.add(id);
-    }
-  }
-
-  remove(id, valueOpt) {
-    let value = valueOpt;
-    if (value === undefined) {
-      if (!this.lookup.has(id)) return;
-      value = this.lookup.get(id);
-    }
-
-    this._process(id, value, (currentId, partial) => {
-        this._removePartial(currentId, partial);
-    });
-    const normalized = this.normalized.get(id);
-    if (normalized !== undefined) {
-      const bucket = this.byLength.get(normalized.length);
-      if (bucket) bucket.delete(id);
-      this.normalized.delete(id);
+  remove(id) {
+    const value = this.lookup.get(id);
+    if (value === undefined) return;
+    for (const partial of this._partials(value)) {
+      this._removePartial(this.root, partial, 0, id);
     }
     this.lookup.delete(id);
     this.weights.delete(id);
-    this.version += 1;
+    this._invalidate(value);
   }
 
-  _removePartial(id, value) {
-     let node = this.root;
-     for (let i = 0; i < value.length; i++) {
-       const char = value[i];
-       if (!node.children[char]) return;
-       node = node.children[char];
-       node.ids.delete(id);
-     }
-  }
-
-  _process(id, value, processor) {
-    const normalized = this.normalize(value, true);
-    const parts = normalized.split(' ');
-    let partials = [];
-
-    for (let i = 0; i < parts.length; i++) {
-      const partial = parts.slice(i).join('');
-      let seen = false;
-      for (const p of partials) {
-          if (p.startsWith(partial)) {
-             seen = true;
-             break;
-          }
+  // Remove the id at the end of this path, then prune nodes that no
+  // longer lead to any term, so the trie does not only grow.
+  _removePartial(node, partial, depth, id) {
+    if (depth === partial.length) {
+      if (node.end) {
+        const ix = node.end.indexOf(id);
+        if (ix >= 0) node.end.splice(ix, 1);
+        if (node.end.length === 0) node.end = null;
       }
-      if (!seen) {
-          processor(id, partial);
-          partials.push(partial);
-      }
+      return;
+    }
+    const child = node.children[partial[depth]];
+    if (!child) return;
+    this._removePartial(child, partial, depth + 1, id);
+    if (!child.end && Object.keys(child.children).length === 0) {
+      delete node.children[partial[depth]];
     }
   }
 
   _findNode(value) {
     let node = this.root;
     const buffer = this.normalize(value, false);
-    for (let i = 0; i < buffer.length; i++) {
-      const char = buffer[i];
-      if (!node.children[char]) {
-        return null;
-      }
-      node = node.children[char];
+    for (const ch of buffer) {
+      node = node.children[ch];
+      if (!node) return null;
     }
     return node;
   }
 
-  find(value) {
-    const node = this._findNode(value);
-    return node ? Array.from(node.ids) : [];
+  _collectIds(node) {
+    const ids = new Set();
+    const stack = [node];
+    while (stack.length) {
+      const current = stack.pop();
+      if (current.end) for (const id of current.end) ids.add(id);
+      for (const ch in current.children) stack.push(current.children[ch]);
+    }
+    return ids;
   }
 
-  // Ranked top-K for a prefix. The first call for a prefix sorts its
+  find(value) {
+    const node = this._findNode(value);
+    return node ? Array.from(this._collectIds(node)) : [];
+  }
+
+  // Ranked top-K for a prefix. The first call for a prefix collects its
   // matches once and caches the top 50 on the node; later calls are a
-  // slice until something changes (insert/remove/weight bump), which
-  // bumps the version and lazily invalidates every node's cache.
+  // slice until a change touches this prefix's path.
   findRanked(value, limit = 20) {
     const node = this._findNode(value);
     if (!node) return [];
 
-    if (node.topCache && node.topVersion === this.version &&
-        (node.topComplete || node.topCache.length >= limit)) {
+    if (node.topCache && (node.topComplete || node.topCache.length >= limit)) {
       return node.topCache.slice(0, limit);
     }
 
+    // Bounded selection: keep only the best cacheSize matches instead of
+    // sorting every match under the prefix (hundreds of thousands for a
+    // one-letter prefix at 1M terms).
     const cacheSize = Math.max(limit, 50);
-    const scored = [];
-    for (const id of node.ids) {
+    const top = [];
+    let matchCount = 0;
+    for (const id of this._collectIds(node)) {
       const text = this.lookup.get(id);
-      if (text) {
-        scored.push({ text, weight: this.weights.get(id) || 0 });
+      if (!text) continue;
+      matchCount += 1;
+      const weight = this.weights.get(id) || 0;
+      const last = top[top.length - 1];
+      if (top.length >= cacheSize &&
+          (weight < last.weight || (weight === last.weight && text >= last.text))) {
+        continue;
       }
+      let i = top.length;
+      while (i > 0 && (top[i - 1].weight < weight ||
+             (top[i - 1].weight === weight && top[i - 1].text > text))) i -= 1;
+      top.splice(i, 0, { text, weight });
+      if (top.length > cacheSize) top.pop();
     }
-    scored.sort((a, b) => (b.weight - a.weight) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0));
-    node.topCache = scored.slice(0, cacheSize).map(entry => entry.text);
-    node.topVersion = this.version;
-    node.topComplete = scored.length <= cacheSize;
+    node.topCache = top.map(entry => entry.text);
+    node.topComplete = matchCount <= cacheSize;
     return node.topCache.slice(0, limit);
   }
 
+  // Typo-tolerant search as a Levenshtein automaton walked over the
+  // trie: each node carries one DP row, and a branch is pruned as soon
+  // as every cell in its row exceeds the max distance. That visits only
+  // plausible branches instead of scanning every word. Repeated typos
+  // are served from a small cache.
   findFuzzy(value, limit = 20) {
     const query = this.normalize(value, false);
     if (query.length < 3) return [];
-    // Fuzzy is the expensive path; repeated typos (the common case) are
-    // served from this cache until the trie changes.
-    if (this.fuzzyCacheVersion !== this.version) {
-      this.fuzzyCache.clear();
-      this.fuzzyCacheVersion = this.version;
-    }
+
     const cacheKey = `${query}:${limit}`;
     const cached = this.fuzzyCache.get(cacheKey);
     if (cached) return cached.slice();
-    const matches = [];
-    // Edit distance 2 means the length can differ by at most 2, so only
-    // scan those length buckets instead of every word. Normalized forms
-    // are precomputed on insert, not rebuilt per query.
-    for (let len = query.length - 2; len <= query.length + 2; len++) {
-      const bucket = this.byLength.get(len);
-      if (!bucket) continue;
-      for (const id of bucket) {
-        const candidate = this.normalized.get(id);
-        const distance = editDistance(query, candidate, 2);
-        if (distance <= 2) {
-          matches.push({ text: this.lookup.get(id), distance, weight: this.weights.get(id) || 0 });
+
+    const maxDist = 2;
+    const matches = new Map(); // id -> best distance
+    const initialRow = Array.from({ length: query.length + 1 }, (_, i) => i);
+
+    const visit = (node, ch, prevRow) => {
+      const row = [prevRow[0] + 1];
+      let rowMin = row[0];
+      for (let i = 1; i <= query.length; i++) {
+        const cost = query[i - 1] === ch ? 0 : 1;
+        row[i] = Math.min(prevRow[i] + 1, row[i - 1] + 1, prevRow[i - 1] + cost);
+        if (row[i] < rowMin) rowMin = row[i];
+      }
+      if (node.end && row[query.length] <= maxDist) {
+        for (const id of node.end) {
+          if (!matches.has(id) || matches.get(id) > row[query.length]) {
+            matches.set(id, row[query.length]);
+          }
         }
       }
-    }
-    matches.sort((a, b) => (a.distance - b.distance) || (b.weight - a.weight) || (a.text < b.text ? -1 : 1));
-    const results = matches.slice(0, limit).map(entry => entry.text);
+      if (rowMin > maxDist) return;
+      for (const k in node.children) visit(node.children[k], k, row);
+    };
+    for (const k in this.root.children) visit(this.root.children[k], k, initialRow);
+
+    const scored = [...matches.entries()]
+      .map(([id, distance]) => ({ text: this.lookup.get(id), distance, weight: this.weights.get(id) || 0 }))
+      .filter(entry => entry.text);
+    scored.sort((a, b) => (a.distance - b.distance) || (b.weight - a.weight) || (a.text < b.text ? -1 : 1));
+    const results = scored.slice(0, limit).map(entry => entry.text);
     if (this.fuzzyCache.size > 500) this.fuzzyCache.clear();
     this.fuzzyCache.set(cacheKey, results);
     return results.slice();
   }
-}
-
-function editDistance(a, b, maxDistance) {
-  const rows = a.length + 1;
-  const cols = b.length + 1;
-  let prev = new Array(cols);
-  let curr = new Array(cols);
-  for (let j = 0; j < cols; j++) prev[j] = j;
-  for (let i = 1; i < rows; i++) {
-    curr[0] = i;
-    let rowMin = curr[0];
-    for (let j = 1; j < cols; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-      if (curr[j] < rowMin) rowMin = curr[j];
-    }
-    if (rowMin > maxDistance) return maxDistance + 1;
-    const swap = prev; prev = curr; curr = swap;
-  }
-  return prev[cols - 1];
 }
 
 module.exports = new Trie(); // Singleton instance
