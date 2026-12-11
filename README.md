@@ -1,123 +1,85 @@
 # Search Autocomplete Engine
 
-**Live demo:** https://search-autocomplete-engine.vercel.app
+**Live:** https://search-autocomplete-engine.vercel.app · **Docs:** https://search-autocomplete-engine.vercel.app/docs
 
 [![CI](https://github.com/krishbuilds01/Search-Autocomplete-Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/krishbuilds01/Search-Autocomplete-Engine/actions/workflows/ci.yml)
 
-An autocomplete API in Node.js and Express. You type a prefix, it returns matching words ranked by how often they get picked, the way real search boxes behave. Results come from a custom Trie held in memory, with Redis caching in front of it and MongoDB as the store.
+Autocomplete API in Node.js. Type a prefix, get suggestions ranked by how often people pick them. Typo-tolerant, served from memory, 247K+ terms.
 
 ![Demo](docs/demo.png)
 
-## What it does
+## Features
 
-- Prefix search over 247,000+ terms, served from a compact in-memory index: 58,687 in MongoDB plus a bundled 200,000-term frequency-ranked vocabulary extension (deduped against the main dataset, weighted below every main term; adult/profane terms are blocklisted and never suggested)
-- Results ranked by popularity, not alphabet. Every selection is counted, and words people pick rise to the top
-- Starting popularity comes from a public word frequency list (google-10000-english), so common words rank first from day one
-- Typo tolerance: if a prefix matches nothing, it falls back to edit-distance search (try `wrok` or `computter`)
-- Two cache layers with a 60 second TTL: an in-memory L1 checked first (repeat queries answer with no network hop), then Redis as the shared L2. Cache writes are fire-and-forget so responses never wait on them. When a word is picked, only the cache keys for its prefixes are cleared (Redis with `SCAN`, never the blocking `KEYS`), so the new ranking shows up at once
-- Per-instance in-memory rate limiting on the search and tracking endpoints (a Redis round trip per request cost more latency than the search itself), plus an admin token for writes
-- Health, stats and trending endpoints. Health reports `degraded` when the app is running on its bundled fallback word list instead of MongoDB
-- If MongoDB is unreachable the demo still works: it serves a bundled 10,000-word list from memory instead of crashing
+- Prefix search over **247,053 terms** — 58,687 in MongoDB plus a bundled 200K frequency-ranked vocabulary, deduped and blocklist-filtered
+- Ranked by popularity: seeded from word frequency, +1 on every pick (`POST /track`)
+- Typo fallback at edit distance ≤ 2 when a prefix matches nothing (`computter` → `computer`)
+- Later words match too: `athletic` finds `grey athletic shorts`
+- Two-layer cache: memory L1 with pre-serialized responses, Redis L2 written in the background — never on the hot path
+- Rate limiting, admin-token writes, health/stats/trending endpoints
+- No MongoDB? Falls back to a bundled word list instead of crashing
 
 ## How it works
 
-```
-            ┌─────────────┐   cache hit    ┌─────────┐
-  query ──▶ │   Express   │ ─────────────▶ │  Redis  │
-            │             │ ◀───────────── │ (60s)   │
-            │             │   cache miss   └─────────┘
-            │             │ ─────────────▶ ┌─────────┐
-            │             │                │  Trie   │  top-K cached per node
-            └──────┬──────┘                │ (memory)│  fuzzy: length buckets
-                   │ /track, /items        └────▲────┘
-                   ▼                            │ loaded at startup,
-            ┌─────────────┐                     │ refreshed every 5 min
-            │   MongoDB   │ ────────────────────┘
-            └─────────────┘
-```
+Terms live in a compact sorted-array index. A query is a binary search for the matching range plus top-K selection, with the top 50 per prefix cached. Fuzzy search scans only same-length vocabulary words with a banded edit distance.
 
-Two ideas keep search fast at any dataset size:
+This replaced an object-per-node trie: at 1M terms, heap dropped from ~1 GB to **195 MB**, build ~8 s, fuzzy ~10 ms.
 
-- **Compact sorted-array index.** Terms are stored as a sorted array of searchable forms; prefix search is a binary search for the matching range plus a bounded top-K selection, with the top 50 per prefix cached. This replaced an object-per-node trie that cost ~1 GB at 1M terms — the compact index uses ~195 MB. One-letter prefixes are pre-warmed at startup.
-- **Fuzzy search scans the vocabulary, not the dataset.** Unique words are bucketed by length; a typo query checks only same-length candidates with a banded edit-distance that bails out past distance 2. Repeated typos are served from a small in-memory cache.
+Each instance reloads from MongoDB every 5 minutes, so picks on one instance show up on the others. On Vercel the function runs in Mumbai (`bom1`), next to the database; cold starts load a deploy-time snapshot.
 
-Each serverless instance holds its own Trie, so the app also reloads from MongoDB in the background every 5 minutes (`TRIE_REFRESH_MS`) — a selection tracked on one instance shows up on the others without a restart.
+## Measured
 
-## Numbers
+Local benchmark, same small VM, ~210K terms, repeat queries from L1 cache:
 
-Measured with the committed benchmark (`benchmark.js`, 5,000 requests after a warm-up, keep-alive connections, a 22-query pool including two typos). Conditions, stated plainly: client and server on the same small VM, Node 24, the bundled fallback dataset (about 210,000 terms with the vocabulary extension), no Redis — repeat queries hit the in-memory L1 cache with pre-serialized responses.
-
-- About **7,200 requests/sec with 50 concurrent clients, zero errors** (20,000 requests)
-- Single-client average latency about **0.21 ms** (p95 about 0.5 ms)
-- Server-side average handler time about **0.05 ms** (see `/stats`)
-
-Reproduce it:
+| | |
+| --- | --- |
+| Throughput | **7,237 req/s**, 50 concurrent, 20,000 requests, zero errors |
+| Single client | **0.21 ms** average |
+| Scale test | 1M terms, 195 MB heap, ~10 ms fuzzy |
 
 ```bash
-RATE_LIMIT_PER_MIN=1000000 npm start   # in one terminal
-node benchmark.js 5000 50              # in another
+RATE_LIMIT_PER_MIN=1000000 npm start   # terminal 1
+node benchmark.js 20000 50              # terminal 2
+node scripts/scale-test.js 1000000      # scale test
 ```
-
-These are local numbers on small hardware, not production benchmarks. Repeated queries are answered by the L1 memory cache or Redis and never reach the Trie. On Vercel the function is pinned to the Mumbai region (`bom1`) next to the database; server-side average handler time in production is single-digit milliseconds (see `/stats`).
-
-### Scale test: 1,000,000 terms
-
-`node scripts/scale-test.js 1000000` builds a trie of 1M generated two-word search terms (Zipf-drawn from the frequency list, fixed seed) and measures it. On this VM:
-
-- Build: **~8 s**, 2.0M index entries, **~195 MB heap**
-- Warm prefix query (top-K cached): **~0.0002 ms** — effectively free at any dataset size
-- Cold one-letter prefix (first query, before the startup pre-warm): ~110 ms; cold `comp`: ~7 ms
-- Fuzzy typo query: ~10 ms for `computter`
-
-The honest read: the compact index cut memory ~5x versus the object-per-node trie. Cold one-letter prefixes are the slowest path and are pre-warmed at startup.
-
-## How ranking works
-
-Each word has a `searchCount`. It starts from the word's rank in the frequency list (the most common English word starts at 10,000) and goes up by 1 every time someone selects that word through `POST /track`. The Trie keeps the count next to each word and sorts matches by count first, then alphabetically. Counts live in MongoDB, so rankings survive restarts.
-
-The Trie also indexes the later words of multi-word entries, so searching `athletic` finds `grey athletic shorts`.
 
 ## API
 
-| Endpoint | What it does |
+| Endpoint | Description |
 | --- | --- |
-| `GET /autocomplete?q=wor` | Suggestions for a prefix, ranked. Optional `limit` (default 20, max 50). Response says whether it came from `redis` or `trie`, and whether it is a fuzzy match |
-| `POST /track` | Body `{ "value": "work" }`. Records a selection and re-ranks |
-| `GET /trending` | Most picked suggestions since this instance started |
-| `POST /items` | Add or update a word. Needs `x-admin-token` if `ADMIN_TOKEN` is set |
-| `DELETE /items/:itemId` | Remove a word |
-| `GET /health` | Status (`ok` / `degraded`), mode, item count, Redis state, uptime |
-| `GET /stats` | Request counts, cache hit rate and average latency since startup |
+| `GET /autocomplete?q=wor` | Ranked suggestions. `limit` optional (default 20, max 50) |
+| `POST /track` | Record a pick: `{ "value": "work" }` |
+| `GET /trending` | Most picked since this instance started |
+| `POST /items` | Add/update a term (`x-admin-token` required when set) |
+| `DELETE /items/:itemId` | Remove a term |
+| `GET /health` | Status, mode, term count, Redis state |
+| `GET /stats` | Requests, cache hit rate, average latency |
 | `GET /docs` | Swagger UI |
 
 ## Run it
 
-With Docker (app, MongoDB and Redis together):
-
 ```bash
 docker compose up --build
-docker compose --profile seed run seed
+docker compose --profile seed run seed   # load starter dataset
 ```
 
-The seed profile loads the 10,000 word frequency list as a starter dataset. For the full dataset, pass a bigger dictionary file to `seed.js`.
-
-Without Docker:
+Or without Docker:
 
 ```bash
 npm install
 npm start
 ```
 
-MongoDB on `localhost:27017` gives the full dataset; without it the app falls back to the bundled 10,000 words and `/health` reports `degraded`. Redis is optional; without it the API still works, just with no cache. Copy `.env.example` to `.env` to change ports, URLs or set an `ADMIN_TOKEN`.
+MongoDB on `localhost:27017` for the full dataset; without it the bundled list is served and `/health` reports `degraded`. Redis is optional. See `.env.example` for config.
 
 ## Tests
 
 ```bash
-npm test
+npm test          # 24 tests
+npm run coverage  # 97% line coverage on the index
 ```
 
-24 tests (97% line coverage on the index, `npm run coverage`): unit tests for the Trie (ranking, top-K cache invalidation, fuzzy search, weights) and integration tests that boot the real server and exercise the API end to end. The integration tests use a prefix that exists in neither the seeded dataset nor the fallback list, so they pass the same with MongoDB (CI) and without it (a fresh clone). CI runs both, plus a Docker build, on every push.
+Unit tests for the index plus integration tests that boot the real server. CI runs both and a Docker build on every push.
 
 ## Stack
 
-Node.js, Express 5, MongoDB with Mongoose, Redis, vanilla JS demo page, Swagger UI.
+Node.js · Express 5 · MongoDB (Mongoose) · Redis · vanilla JS
