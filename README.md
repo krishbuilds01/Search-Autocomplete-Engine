@@ -1,6 +1,6 @@
 # Search Autocomplete Engine
 
-**Live demo:** https://search-autocomplete-engine.onrender.com
+**Live demo:** https://search-autocomplete-engine.vercel.app
 
 [![CI](https://github.com/krishbuilds01/Search-Autocomplete-Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/krishbuilds01/Search-Autocomplete-Engine/actions/workflows/ci.yml)
 
