@@ -4,7 +4,6 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
-const swaggerUi = require('swagger-ui-express');
 
 const connectDB = require('./config/db');
 const { client: redisClient, isConnected: isRedisConnected } = require('./config/redis');
@@ -73,7 +72,25 @@ const swaggerDocument = {
   }
 };
 
-app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+// Swagger UI from CDN: swagger-ui-express serves its assets from
+// node_modules, which are not bundled into the Vercel function, so
+// /docs/* assets all fell through to the HTML page and docs broke.
+app.get('/openapi.json', (req, res) => res.json(swaggerDocument));
+app.get('/docs', (req, res) => {
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Autocomplete API docs</title>
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+</head><body>
+<div id="swagger-ui"></div>
+<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>
+  window.onload = () => {
+    window.ui = SwaggerUIBundle({ url: '/openapi.json', dom_id: '#swagger-ui' });
+  };
+</script></body></html>`);
+});
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
