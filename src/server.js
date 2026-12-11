@@ -1,9 +1,8 @@
-require('dotenv').config();
+try { process.loadEnvFile(); } catch { /* no .env file (Vercel sets env itself) */ }
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
-const cors = require('cors');
 
 const connectDB = require('./config/db');
 const { client: redisClient, isConnected: isRedisConnected } = require('./config/redis');
@@ -18,7 +17,13 @@ if (process.env.VERCEL || process.env.RENDER) app.set('trust proxy', 1);
 
 app.disable('x-powered-by');
 app.disable('etag');
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+app.use((req, res, next) => {
+  res.set('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
+  res.set('Access-Control-Allow-Headers', 'Content-Type, x-admin-token');
+  res.set('Access-Control-Allow-Methods', 'GET, POST, DELETE');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.use(express.json({ limit: '10kb' }));
 
 const swaggerDocument = {
@@ -155,15 +160,20 @@ const loadFallbackWords = (target) => {
   return loaded;
 };
 
-const loadFromDb = async (target) => {
-  await connectDB();
-  const items = await Item.find({}).select('itemId value searchCount').lean();
+const insertItems = (target, items) => {
   let loaded = 0;
   for (const item of items) {
     if (isBlocked(item.value)) continue;
     target.insert(item.itemId, item.value, item.searchCount || 0);
     loaded += 1;
   }
+  return loaded;
+};
+
+const loadFromDb = async (target) => {
+  await connectDB();
+  const items = await Item.find({}).select('itemId value searchCount').lean();
+  const loaded = insertItems(target, items);
   console.log(`Loaded ${loaded} items into Trie`);
   return loaded;
 };
@@ -191,12 +201,7 @@ const loadSnapshot = (target) => {
   const file = path.join(__dirname, '..', 'data', 'snapshot.json');
   if (!fs.existsSync(file)) return 0;
   const items = JSON.parse(fs.readFileSync(file, 'utf-8'));
-  let loaded = 0;
-  for (const item of items) {
-    if (isBlocked(item.value)) continue;
-    target.insert(item.itemId, item.value, item.searchCount || 0);
-    loaded += 1;
-  }
+  const loaded = insertItems(target, items);
   console.log(`Loaded ${loaded} items from snapshot`);
   return loaded;
 };
@@ -303,9 +308,8 @@ const clearCacheForWord = async (word) => {
   }
   if (!isRedisConnected()) return;
   try {
-    const normalized = trie.normalize(word, false);
-    for (let i = 1; i <= normalized.length; i++) {
-      await deleteByPattern(`ac:${normalized.slice(0, i)}:*`);
+    for (let i = 1; i <= normalizedWord.length; i++) {
+      await deleteByPattern(`ac:${normalizedWord.slice(0, i)}:*`);
     }
     // Typo-query cache entries (e.g. "computter") are not prefixes of the
     // word, so they are left to expire on their 60s TTL.
@@ -318,7 +322,7 @@ const clearCacheForWord = async (word) => {
 // the limit was shared across instances, but that put a network round
 // trip on every request; per-instance limits are the right trade for
 // a demo-scale API. (A shared limit belongs in a gateway, not here.)
-const rateLimit = (name, maxRequests, windowMs) => {
+const rateLimit = (maxRequests, windowMs) => {
   const hits = new Map();
   return (req, res, next) => {
     const key = req.ip || 'unknown';
@@ -349,7 +353,7 @@ const isValidValue = (value) =>
 // RATE_LIMIT_PER_MIN exists so local benchmarks are not throttled to 5 req/sec.
 const RATE_LIMIT = Number(process.env.RATE_LIMIT_PER_MIN) || 300;
 
-app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res) => {
+app.get('/autocomplete', rateLimit(RATE_LIMIT, 60 * 1000), async (req, res) => {
   const started = performance.now();
   res.once('finish', () => {
     stats.latencyTotalMs += performance.now() - started;
@@ -399,7 +403,18 @@ app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res
   return res.json({ source: 'trie', fuzzy, data: results });
 });
 
-app.post('/track', rateLimit('track', RATE_LIMIT, 60 * 1000), async (req, res) => {
+
+const trackInMemory = (value) => {
+  for (const [id, word] of trie.lookup) {
+    if (word === value) {
+      trie.incrementWeight(id);
+      return trie.getWeight(id);
+    }
+  }
+  return null;
+};
+
+app.post('/track', rateLimit(RATE_LIMIT, 60 * 1000), async (req, res) => {
   const { value } = req.body || {};
   if (!isValidValue(value)) {
     return res.status(400).json({ error: 'Missing value in body' });
@@ -411,16 +426,8 @@ app.post('/track', rateLimit('track', RATE_LIMIT, 60 * 1000), async (req, res) =
   try {
     let searchCount;
     if (!dbConnected) {
-      let found = false;
-      for (const [id, word] of trie.lookup) {
-        if (word === value) {
-          trie.incrementWeight(id);
-          searchCount = trie.getWeight(id);
-          found = true;
-          break;
-        }
-      }
-      if (!found) return res.status(404).json({ error: 'Item not found' });
+      searchCount = trackInMemory(value);
+      if (searchCount === null) return res.status(404).json({ error: 'Item not found' });
     } else {
       const item = await Item.findOneAndUpdate(
         { value },
@@ -429,16 +436,8 @@ app.post('/track', rateLimit('track', RATE_LIMIT, 60 * 1000), async (req, res) =
       );
       if (!item) {
         // Bundled extra terms are not in MongoDB; track them in memory.
-        let found = false;
-        for (const [id, word] of trie.lookup) {
-          if (word === value) {
-            trie.incrementWeight(id);
-            searchCount = trie.getWeight(id);
-            found = true;
-            break;
-          }
-        }
-        if (!found) return res.status(404).json({ error: 'Item not found' });
+        searchCount = trackInMemory(value);
+        if (searchCount === null) return res.status(404).json({ error: 'Item not found' });
       } else {
         trie.setWeight(item.itemId, item.searchCount);
         searchCount = item.searchCount;
@@ -587,20 +586,9 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 
 if (require.main === module) {
-  // WORKERS>1 forks cluster workers (each with its own trie) for
-  // multi-core throughput on a long-lived host. Serverless ignores it.
-  const workers = Number(process.env.WORKERS) || 1;
-  const cluster = require('cluster');
-  if (workers > 1 && cluster.isPrimary) {
-    for (let i = 0; i < workers; i++) cluster.fork();
-    cluster.on('exit', () => cluster.fork());
-  } else {
-    initializeTrie().then(() => {
-      app.listen(PORT, () => {
-        console.log(`Server running on port ${PORT}`);
-      });
-    });
-  }
+  initializeTrie().then(() => {
+    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+  });
 }
 
 module.exports = app;

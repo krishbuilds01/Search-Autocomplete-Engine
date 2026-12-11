@@ -1,7 +1,7 @@
 // Writes data/snapshot.json from MongoDB so cold starts load a local
 // file instead of fetching every row. Run at deploy time (Vercel
 // buildCommand); the app still refreshes from MongoDB in background.
-require('dotenv').config();
+try { process.loadEnvFile(); } catch { /* env set by host */ }
 const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');

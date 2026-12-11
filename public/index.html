@@ -42,31 +42,9 @@
       height: calc(100vh - 150px);
       padding-top: 40px;
     }
-    .hero { max-width: 760px; }
+    .hero { max-width: 760px; width: 100%; margin: 0 auto; }
     .side { margin-top: auto; padding: 28px 0 8px; border-top: 1px solid #26262a; }
     .side .measured { grid-template-columns: repeat(4, 1fr); }
-    .scroll-hint {
-      margin-top: 56px;
-      font-size: 12px;
-      color: #4b4b52;
-    }
-    .below {
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 64px;
-      padding: 72px 0;
-      border-top: 1px solid #26262a;
-    }
-    .below h2 { font-size: 20px; font-weight: 600; margin: 0 0 24px; }
-    .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 64px; }
-    .step { display: flex; gap: 18px; padding: 16px 0; border-bottom: 1px solid #26262a; }
-    .step .n { color: #b8f2a3; font-weight: 600; font-size: 14px; padding-top: 2px; }
-    .step h3 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
-    .step p { margin: 0; font-size: 13.5px; line-height: 1.6; color: #a1a1aa; }
-    .cols { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 64px; align-items: start; }
-    .below .row { padding: 12px 0; font-size: 14px; }
     h1 { font-size: 52px; letter-spacing: -0.5px; font-weight: 600; margin: 0 0 8px; }
     .sub { color: #a1a1aa; font-size: 15px; line-height: 1.65; margin: 0 0 30px; max-width: 480px; }
     .stats {
@@ -118,40 +96,11 @@
     .links-row { margin-top: 12px; font-size: 13px; color: #63636b; }
     .links-row a { color: #a1a1aa; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 12px; }
     .links-row a:hover { color: #ececec; }
-    .response { margin-top: 0; }
     .side h2 { font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; margin: 0 0 9px; }
-    pre {
-      margin: 0;
-      padding: 14px 16px;
-      background: #1a1a1d;
-      border: 1px solid #26262a;
-      border-radius: 10px;
-      font-family: ui-monospace, "SF Mono", Menlo, monospace;
-      font-size: 12.5px;
-      line-height: 1.65;
-      color: #a1a1aa;
-      overflow-x: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
     .measured { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 40px; margin-top: 20px; }
     .mvalue { font-size: 34px; font-weight: 600; letter-spacing: -0.5px; }
     .mvalue .unit { font-size: 16px; color: #a1a1aa; font-weight: 500; }
     .mlabel { font-size: 13px; color: #63636b; margin-top: 4px; }
-    .side section:last-child { margin-bottom: 0; }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      gap: 24px;
-      padding: 10px 0;
-      border-bottom: 1px solid #26262a;
-      font-size: 13px;
-    }
-    .row:first-of-type { border-top: 1px solid #26262a; }
-    .row .k { color: #63636b; }
-    .row .v { color: #ececec; text-align: right; font-weight: 500; }
-    .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
-    .method { color: #b8f2a3; font-weight: 600; }
     footer {
       padding: 13px 32px;
       border-top: 1px solid #26262a;
