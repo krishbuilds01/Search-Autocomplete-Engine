@@ -65,9 +65,9 @@
     .search-box::placeholder { color: #63636b; }
     .search-box:focus { border-color: #b8f2a3; }
     .results-dropdown {
-      position: absolute;
-      top: calc(100% + 8px);
-      left: 0;
+      /* In flow, not absolute: opening suggestions pushes the stats
+         down instead of covering them. */
+      margin-top: 8px;
       width: 100%;
       background: #1c1c1f;
       border: 1px solid #2e2e33;
@@ -377,7 +377,16 @@
       } catch (err) {}
     }
 
-    window.onload = () => { searchInput.focus(); loadTrending(); renderRecent(); };
+    window.onload = () => {
+      searchInput.focus();
+      loadTrending();
+      renderRecent();
+      const initial = new URLSearchParams(location.search).get('q');
+      if (initial) {
+        searchInput.value = initial;
+        searchInput.dispatchEvent(new Event('input'));
+      }
+    };
   </script>
 </body>
 </html>
