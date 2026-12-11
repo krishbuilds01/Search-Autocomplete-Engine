@@ -194,15 +194,11 @@ app.use(async (req, res, next) => {
 
 // SCAN, not KEYS: KEYS blocks Redis while it walks the whole keyspace.
 const deleteByPattern = async (pattern) => {
-  let batch = [];
-  for await (const key of redisClient.scanIterator({ MATCH: pattern, COUNT: 100 })) {
-    batch.push(key);
-    if (batch.length >= 100) {
-      await redisClient.del(batch);
-      batch = [];
-    }
+  // redis v5 scanIterator yields arrays of keys, not single keys.
+  for await (const keys of redisClient.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+    const batch = Array.isArray(keys) ? keys : [keys];
+    if (batch.length > 0) await redisClient.del(batch);
   }
-  if (batch.length > 0) await redisClient.del(batch);
 };
 
 const clearAutocompleteCache = async () => {
