@@ -40,17 +40,27 @@
       display: grid;
       grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
       gap: 56px;
-      align-items: start;
+      align-items: center;
+      min-height: calc(100vh - 150px);
+    }
+    .scroll-hint {
+      margin-top: 56px;
+      font-size: 12px;
+      color: #4b4b52;
     }
     .below {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 56px;
-      margin-top: 72px;
-      padding-top: 48px;
+      gap: 64px;
+      align-items: start;
+      min-height: 100vh;
+      align-content: center;
+      margin-top: 24px;
+      padding: 72px 0;
       border-top: 1px solid #26262a;
     }
-    .below h2 { font-size: 14px; font-weight: 600; margin: 0 0 14px; }
+    .below h2 { font-size: 20px; font-weight: 600; margin: 0 0 22px; }
+    .below .row { padding: 13px 0; font-size: 14px; }
     h1 { font-size: 30px; font-weight: 600; margin: 0 0 8px; }
     .sub { color: #a1a1aa; font-size: 14px; line-height: 1.6; margin: 0 0 26px; max-width: 520px; }
     .stats {
@@ -107,8 +117,6 @@
     pre {
       margin: 0;
       padding: 14px 16px;
-      max-height: 176px;
-      overflow: hidden;
       background: #1a1a1d;
       border: 1px solid #26262a;
       border-radius: 10px;
@@ -192,6 +200,7 @@
       <p class="meta" id="metaLine"></p>
       <div class="links-row" id="trendingBox"></div>
       <div class="links-row" id="recentBox"></div>
+      <p class="scroll-hint">Scroll for how it works ↓</p>
 
     </div>
 
