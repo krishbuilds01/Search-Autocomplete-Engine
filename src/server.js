@@ -1,19 +1,24 @@
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const swaggerUi = require('swagger-ui-express');
 
 const connectDB = require('./config/db');
 const { client: redisClient, isConnected: isRedisConnected } = require('./config/redis');
-const trie = require('./ds/trie');
+const { Trie } = require('./ds/trie');
 const Item = require('./models/Item');
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+// Behind Vercel/Render's proxy, req.ip is the proxy unless we trust it,
+// which would put every visitor in one rate-limit bucket.
+if (process.env.VERCEL || process.env.RENDER) app.set('trust proxy', 1);
+
+app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+app.use(express.json({ limit: '10kb' }));
 
 const swaggerDocument = {
   openapi: "3.0.0",
@@ -23,10 +28,10 @@ const swaggerDocument = {
       get: {
         summary: "Search for autocomplete items, ranked by popularity",
         parameters: [
-          { name: "q", in: "query", required: true, schema: { type: "string" } },
+          { name: "q", in: "query", required: true, schema: { type: "string", maxLength: 64 } },
           { name: "limit", in: "query", required: false, schema: { type: "integer", default: 20, maximum: 50 } }
         ],
-        responses: { 200: { description: "Success" } }
+        responses: { 200: { description: "Success" }, 400: { description: "Missing or invalid q" } }
       }
     },
     "/track": {
@@ -35,29 +40,32 @@ const swaggerDocument = {
         requestBody: {
           content: { "application/json": { schema: { type: "object", properties: { value: { type: "string" } } } } }
         },
-        responses: { 200: { description: "Tracked" } }
+        responses: { 200: { description: "Tracked" }, 404: { description: "Item not found" } }
       }
     },
+    "/trending": {
+      get: { summary: "Most picked suggestions since this instance started", responses: { 200: { description: "Success" } } }
+    },
     "/health": {
-      get: { summary: "Service health", responses: { 200: { description: "Success" } } }
+      get: { summary: "Service health (status is 'degraded' on the fallback word list)", responses: { 200: { description: "Success" } } }
     },
     "/stats": {
-      get: { summary: "Request and cache counters since startup", responses: { 200: { description: "Success" } } }
+      get: { summary: "Request, cache and latency counters since startup", responses: { 200: { description: "Success" } } }
     },
     "/items": {
       post: {
-        summary: "Create a new autocomplete item",
+        summary: "Create a new autocomplete item (needs x-admin-token)",
         requestBody: {
           content: { "application/json": { schema: { type: "object", properties: { itemId: { type: "integer" }, value: { type: "string" } } } } }
         },
-        responses: { 201: { description: "Created" } }
+        responses: { 201: { description: "Created" }, 401: { description: "Unauthorized" } }
       }
     },
     "/items/{itemId}": {
       delete: {
-        summary: "Delete an autocomplete item",
+        summary: "Delete an autocomplete item (needs x-admin-token)",
         parameters: [ { name: "itemId", in: "path", required: true, schema: { type: "integer" } } ],
-        responses: { 200: { description: "Deleted" } }
+        responses: { 200: { description: "Deleted" }, 401: { description: "Unauthorized" } }
       }
     }
   }
@@ -67,66 +75,113 @@ app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
-const stats = { requests: 0, cacheHits: 0, cacheMisses: 0, fuzzyServed: 0, tracks: 0 };
+const stats = { requests: 0, cacheHits: 0, cacheMisses: 0, fuzzyServed: 0, tracks: 0, latencyTotalMs: 0, latencyCount: 0 };
+const trending = new Map(); // value -> picks since this instance started
+const startedAt = Date.now();
 
-// Load items from DB into Trie once per process (cold start on Vercel).
+// Load items from DB into a Trie once per process (cold start on Vercel).
 // Without a reachable MongoDB, fall back to the bundled word list so the
-// demo still works; rankings then live in memory only.
+// demo still works; rankings then live in memory only. The trie is built
+// fresh and swapped in, so a periodic refresh (below) never serves a
+// half-loaded trie.
+let trie = new Trie();
 let dbConnected = false;
 let ready = null;
+let lastLoadedAt = 0;
+let refreshing = null;
+const REFRESH_MS = Number(process.env.TRIE_REFRESH_MS) || 5 * 60 * 1000;
 
-const loadFallbackWords = () => {
+const loadFallbackWords = (target) => {
   const words = fs
     .readFileSync(path.join(__dirname, '..', 'data', 'frequent-words.txt'), 'utf-8')
     .split('\n')
     .map((w) => w.trim())
     .filter(Boolean);
-  words.forEach((word, rank) => trie.insert(rank + 1, word, words.length - rank));
+  words.forEach((word, rank) => target.insert(rank + 1, word, words.length - rank));
   console.log(`Loaded ${words.length} fallback words into Trie`);
+  return words.length;
+};
+
+const loadFromDb = async (target) => {
+  await connectDB();
+  const items = await Item.find({});
+  for (const item of items) {
+    target.insert(item.itemId, item.value, item.searchCount || 0);
+  }
+  console.log(`Loaded ${items.length} items into Trie`);
+  return items.length;
 };
 
 const initializeTrie = () => {
   if (!ready) {
     ready = (async () => {
+      const fresh = new Trie();
       if (!process.env.MONGO_URI && process.env.VERCEL) {
-        loadFallbackWords();
-        return;
-      }
-      try {
-        await connectDB();
-        const items = await Item.find({});
-        for (const item of items) {
-          trie.insert(item.itemId, item.value, item.searchCount || 0);
+        loadFallbackWords(fresh);
+      } else {
+        try {
+          await loadFromDb(fresh);
+          dbConnected = true;
+        } catch (error) {
+          console.error('MongoDB unavailable, using fallback words:', error.message);
+          loadFallbackWords(fresh);
         }
-        dbConnected = true;
-        console.log(`Loaded ${items.length} items into Trie`);
-      } catch (error) {
-        console.error('MongoDB unavailable, using fallback words:', error.message);
-        loadFallbackWords();
       }
+      trie = fresh;
+      lastLoadedAt = Date.now();
     })();
   }
   return ready;
 };
 
+// Other instances (Vercel) have their own trie, so a /track or /items
+// change elsewhere is invisible here. Reload from Mongo in the
+// background every few minutes so instances converge; requests keep
+// using the current trie until the fresh one is ready.
+const refreshTrieIfStale = () => {
+  if (!dbConnected || refreshing || Date.now() - lastLoadedAt < REFRESH_MS) return;
+  refreshing = (async () => {
+    try {
+      const fresh = new Trie();
+      await loadFromDb(fresh);
+      trie = fresh;
+      lastLoadedAt = Date.now();
+    } catch (error) {
+      console.error('Trie refresh failed, keeping current trie:', error.message);
+      lastLoadedAt = Date.now(); // don't retry on every request
+    } finally {
+      refreshing = null;
+    }
+  })();
+};
+
 app.use(async (req, res, next) => {
   try {
     await initializeTrie();
+    refreshTrieIfStale();
   } catch (error) {
     console.error('Init error:', error);
   }
   next();
 });
 
+// SCAN, not KEYS: KEYS blocks Redis while it walks the whole keyspace.
+const deleteByPattern = async (pattern) => {
+  let batch = [];
+  for await (const key of redisClient.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+    batch.push(key);
+    if (batch.length >= 100) {
+      await redisClient.del(batch);
+      batch = [];
+    }
+  }
+  if (batch.length > 0) await redisClient.del(batch);
+};
+
 const clearAutocompleteCache = async () => {
   if (!isRedisConnected()) return;
   try {
-    const keys = await redisClient.keys('ac:*');
-    const fuzzyKeys = await redisClient.keys('fz:*');
-    const all = keys.concat(fuzzyKeys);
-    if (all.length > 0) {
-      await redisClient.del(all);
-    }
+    await deleteByPattern('ac:*');
   } catch (error) {
     console.error('Redis cache clear error', error);
   }
@@ -136,26 +191,42 @@ const clearCacheForWord = async (word) => {
   if (!isRedisConnected()) return;
   try {
     const normalized = trie.normalize(word, false);
-    const keys = [];
     for (let i = 1; i <= normalized.length; i++) {
-      const found = await redisClient.keys(`ac:${normalized.slice(0, i)}:*`);
-      keys.push(...found);
+      await deleteByPattern(`ac:${normalized.slice(0, i)}:*`);
     }
-    const fuzzyKeys = await redisClient.keys('fz:*');
-    keys.push(...fuzzyKeys);
-    if (keys.length > 0) {
-      await redisClient.del(keys);
-    }
+    // Typo-query cache entries (e.g. "computter") are not prefixes of the
+    // word, so they are left to expire on their 60s TTL.
   } catch (error) {
     console.error('Redis cache clear error', error);
   }
 };
 
-const rateLimit = (maxRequests, windowMs) => {
+// Fixed-window rate limit. Redis-backed when Redis is up, so the limit
+// is shared across instances; in-memory otherwise.
+const rateLimit = (name, maxRequests, windowMs) => {
   const hits = new Map();
-  return (req, res, next) => {
-    const now = Date.now();
+  return async (req, res, next) => {
     const key = req.ip || 'unknown';
+    if (isRedisConnected()) {
+      try {
+        const windowStart = Math.floor(Date.now() / windowMs);
+        const redisKey = `rl:${name}:${key}:${windowStart}`;
+        const count = await redisClient.incr(redisKey);
+        if (count === 1) await redisClient.expire(redisKey, Math.ceil(windowMs / 1000));
+        if (count > maxRequests) {
+          return res.status(429).json({ error: 'Too many requests, slow down' });
+        }
+        return next();
+      } catch (error) {
+        console.error('Redis rate limit error, using memory:', error.message);
+      }
+    }
+    const now = Date.now();
+    if (hits.size > 5000) { // sweep expired entries so the map can't grow forever
+      for (const [k, entry] of hits) {
+        if (now - entry.start > windowMs) hits.delete(k);
+      }
+    }
     const entry = hits.get(key);
     if (!entry || now - entry.start > windowMs) {
       hits.set(key, { start: now, count: 1 });
@@ -169,13 +240,27 @@ const rateLimit = (maxRequests, windowMs) => {
   };
 };
 
+const isValidValue = (value) =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
+
 // --- APIs ---
 
-app.get('/autocomplete', rateLimit(300, 60 * 1000), async (req, res) => {
-  const { q } = req.query;
+// RATE_LIMIT_PER_MIN exists so local benchmarks are not throttled to 5 req/sec.
+const RATE_LIMIT = Number(process.env.RATE_LIMIT_PER_MIN) || 300;
 
-  if (!q) {
+app.get('/autocomplete', rateLimit('ac', RATE_LIMIT, 60 * 1000), async (req, res) => {
+  const started = performance.now();
+  res.once('finish', () => {
+    stats.latencyTotalMs += performance.now() - started;
+    stats.latencyCount += 1;
+  });
+
+  const { q } = req.query;
+  if (typeof q !== 'string' || q.trim() === '') {
     return res.status(400).json({ error: 'Missing query parameter q' });
+  }
+  if (q.length > 64) {
+    return res.status(400).json({ error: 'Query parameter q is too long (max 64)' });
   }
 
   let limit = parseInt(req.query.limit, 10);
@@ -190,7 +275,10 @@ app.get('/autocomplete', rateLimit(300, 60 * 1000), async (req, res) => {
       const cachedResult = await redisClient.get(cacheKey);
       if (cachedResult) {
         stats.cacheHits += 1;
-        return res.json({ source: 'redis', data: JSON.parse(cachedResult) });
+        const parsed = JSON.parse(cachedResult);
+        // Older cache entries were a bare array with no fuzzy flag.
+        if (Array.isArray(parsed)) return res.json({ source: 'redis', fuzzy: false, data: parsed });
+        return res.json({ source: 'redis', fuzzy: parsed.fuzzy, data: parsed.data });
       }
     } catch (error) {
       console.error('Redis get error', error);
@@ -209,7 +297,7 @@ app.get('/autocomplete', rateLimit(300, 60 * 1000), async (req, res) => {
 
   if (isRedisConnected()) {
     try {
-      await redisClient.setEx(cacheKey, 60, JSON.stringify(results));
+      await redisClient.setEx(cacheKey, 60, JSON.stringify({ data: results, fuzzy }));
     } catch (error) {
       console.error('Redis setEx error', error);
     }
@@ -218,44 +306,67 @@ app.get('/autocomplete', rateLimit(300, 60 * 1000), async (req, res) => {
   return res.json({ source: 'trie', fuzzy, data: results });
 });
 
-app.post('/track', rateLimit(300, 60 * 1000), async (req, res) => {
+app.post('/track', rateLimit('track', RATE_LIMIT, 60 * 1000), async (req, res) => {
   const { value } = req.body || {};
-  if (!value || typeof value !== 'string') {
+  if (!isValidValue(value)) {
     return res.status(400).json({ error: 'Missing value in body' });
   }
 
   try {
+    let searchCount;
     if (!dbConnected) {
+      let found = false;
       for (const [id, word] of trie.lookup) {
         if (word === value) {
           trie.incrementWeight(id);
-          stats.tracks += 1;
-          await clearCacheForWord(word);
-          return res.json({ ok: true, value, searchCount: trie.getWeight(id) });
+          searchCount = trie.getWeight(id);
+          found = true;
+          break;
         }
       }
-      return res.status(404).json({ error: 'Item not found' });
+      if (!found) return res.status(404).json({ error: 'Item not found' });
+    } else {
+      const item = await Item.findOneAndUpdate(
+        { value },
+        { $inc: { searchCount: 1 } },
+        { returnDocument: 'after' }
+      );
+      if (!item) {
+        return res.status(404).json({ error: 'Item not found' });
+      }
+      trie.setWeight(item.itemId, item.searchCount);
+      searchCount = item.searchCount;
     }
-    const item = await Item.findOneAndUpdate(
-      { value },
-      { $inc: { searchCount: 1 } },
-      { returnDocument: 'after' }
-    );
-    if (!item) {
-      return res.status(404).json({ error: 'Item not found' });
-    }
-    trie.setWeight(item.itemId, item.searchCount);
     stats.tracks += 1;
-    await clearCacheForWord(item.value);
-    res.json({ ok: true, value: item.value, searchCount: item.searchCount });
+    if (trending.size > 1000 && !trending.has(value)) {
+      trending.delete(trending.keys().next().value);
+    }
+    trending.set(value, (trending.get(value) || 0) + 1);
+    await clearCacheForWord(value);
+    res.json({ ok: true, value, searchCount });
   } catch (error) {
     console.error('Error tracking selection', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
 
+app.get('/trending', (req, res) => {
+  const top = [...trending.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([value, picks]) => ({ value, picks }));
+  res.json({ data: top, note: 'Picks since this instance started' });
+});
+
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', items: trie.lookup.size, db: dbConnected, redis: isRedisConnected() });
+  res.json({
+    status: dbConnected ? 'ok' : 'degraded',
+    mode: dbConnected ? 'mongodb' : 'fallback',
+    items: trie.lookup.size,
+    db: dbConnected,
+    redis: isRedisConnected(),
+    uptimeSec: Math.floor((Date.now() - startedAt) / 1000)
+  });
 });
 
 app.get('/stats', (req, res) => {
@@ -268,6 +379,8 @@ app.get('/stats', (req, res) => {
     cacheHitRate: lookups === 0 ? null : Number((stats.cacheHits / lookups).toFixed(4)),
     fuzzyServed: stats.fuzzyServed,
     tracks: stats.tracks,
+    avgLatencyMs: stats.latencyCount === 0 ? null : Number((stats.latencyTotalMs / stats.latencyCount).toFixed(3)),
+    uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
     note: 'Counters reset when the server restarts'
   });
 });
@@ -275,27 +388,33 @@ app.get('/stats', (req, res) => {
 const requireAdmin = (req, res, next) => {
   const token = process.env.ADMIN_TOKEN;
   // On Vercel, fail closed if ADMIN_TOKEN was not copied over yet.
-  if ((token || process.env.VERCEL) && req.get('x-admin-token') !== token) {
-    return res.status(401).json({ error: 'Unauthorized' });
+  if (token || process.env.VERCEL) {
+    const given = req.get('x-admin-token') || '';
+    const ok = token && given.length === token.length &&
+      crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token));
+    if (!ok) return res.status(401).json({ error: 'Unauthorized' });
   }
   next();
 };
 
 app.post('/items', requireAdmin, async (req, res) => {
-  const { itemId, value } = req.body;
-  
-  if (itemId === undefined || !value) {
+  const { itemId, value } = req.body || {};
+
+  if (itemId === undefined || value === undefined) {
     return res.status(400).json({ error: 'Missing itemId or value in body' });
+  }
+  if (!isValidValue(value)) {
+    return res.status(400).json({ error: 'value must be a non-empty string (max 128 chars)' });
   }
 
   const id = Number(itemId);
-  if (!Number.isInteger(id)) {
-    return res.status(400).json({ error: 'itemId must be an integer' });
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'itemId must be a positive integer' });
   }
 
   try {
     if (!dbConnected) {
-      trie.insert(id, value);
+      trie.insert(id, value, trie.getWeight(id));
       await clearAutocompleteCache();
       return res.status(201).json({ message: 'Item saved', item: { itemId: id, value } });
     }
@@ -306,8 +425,8 @@ app.post('/items', requireAdmin, async (req, res) => {
        { upsert: true, returnDocument: 'after' }
     );
 
-    // Update Trie
-    trie.insert(id, value);
+    // Update Trie, keeping the stored popularity weight
+    trie.insert(id, value, newItem.searchCount || 0);
     await clearAutocompleteCache();
 
     res.status(201).json({ message: 'Item saved', item: newItem });
@@ -318,8 +437,11 @@ app.post('/items', requireAdmin, async (req, res) => {
 });
 
 app.delete('/items/:itemId', requireAdmin, async (req, res) => {
-  const itemId = parseInt(req.params.itemId, 10);
-  
+  const itemId = Number(req.params.itemId);
+  if (!Number.isInteger(itemId) || itemId <= 0) {
+    return res.status(400).json({ error: 'itemId must be a positive integer' });
+  }
+
   try {
     if (!dbConnected) {
       if (!trie.lookup.has(itemId)) return res.status(404).json({ error: 'Item not found' });
@@ -339,6 +461,17 @@ app.delete('/items/:itemId', requireAdmin, async (req, res) => {
     console.error('Error deleting item', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
+});
+
+// JSON errors, not Express's default HTML page (bad JSON, body too large).
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body too large' });
+  }
+  if (err instanceof SyntaxError) {
+    return res.status(400).json({ error: 'Invalid JSON in body' });
+  }
+  next(err);
 });
 
 const PORT = process.env.PORT || 3000;
