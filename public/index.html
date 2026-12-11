@@ -10,7 +10,7 @@
     * { box-sizing: border-box; }
     body {
       font-family: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background-color: #131315;
+      background: #131315;
       color: #ececec;
       margin: 0;
       min-height: 100vh;
@@ -20,163 +20,79 @@
     header {
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      padding: 18px 28px;
+      align-items: baseline;
+      padding: 16px 24px;
       border-bottom: 1px solid #26262a;
-    }
-    .brand { font-weight: 600; font-size: 15px; }
-    .brand span { color: #b8f2a3; }
-    nav a {
-      color: #a1a1aa;
-      text-decoration: none;
       font-size: 13px;
-      margin-left: 20px;
     }
+    header .name { font-weight: 600; }
+    nav a { color: #a1a1aa; text-decoration: none; margin-left: 18px; }
     nav a:hover { color: #ececec; }
-    main {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 11vh 20px 40px;
-    }
-    h1 { font-size: 34px; font-weight: 600; margin: 0 0 8px; text-align: center; }
-    .sub {
-      color: #a1a1aa;
-      font-size: 14px;
-      margin: 0 0 34px;
-      text-align: center;
-      max-width: 520px;
-      line-height: 1.6;
-    }
-    .search-container { position: relative; width: 100%; max-width: 560px; }
+    main { flex: 1; width: 100%; max-width: 640px; margin: 0 auto; padding: 10vh 24px 48px; }
+    h1 { font-size: 28px; font-weight: 600; margin: 0 0 6px; }
+    .sub { color: #a1a1aa; font-size: 14px; line-height: 1.6; margin: 0 0 28px; }
     .search-box {
       width: 100%;
-      padding: 16px 22px;
+      padding: 14px 16px;
       font-size: 16px;
       font-family: inherit;
       color: #ececec;
       background: #1c1c1f;
       border: 1px solid #2e2e33;
-      border-radius: 14px;
+      border-radius: 8px;
       outline: none;
-      transition: border-color 0.15s;
     }
     .search-box::placeholder { color: #63636b; }
     .search-box:focus { border-color: #b8f2a3; }
     .results-dropdown {
-      /* In flow, not absolute: opening suggestions pushes the stats
-         down instead of covering them. */
       margin-top: 8px;
       width: 100%;
       background: #1c1c1f;
       border: 1px solid #2e2e33;
-      border-radius: 14px;
+      border-radius: 8px;
       max-height: 320px;
       overflow-y: auto;
       display: none;
-      z-index: 1000;
-      padding: 6px;
+      padding: 4px;
     }
     .results-dropdown.active { display: block; }
-    .result-item {
-      padding: 10px 14px;
-      cursor: pointer;
-      font-size: 15px;
-      border-radius: 9px;
-      color: #d4d4d8;
-    }
+    .result-item { padding: 9px 12px; cursor: pointer; font-size: 15px; border-radius: 5px; color: #d4d4d8; }
     .result-item:hover, .result-item.selected { background: #26262a; color: #fff; }
     .highlight { font-weight: 600; color: #b8f2a3; }
-    .no-results { padding: 10px 14px; color: #a1a1aa; font-style: italic; }
+    .no-results { padding: 9px 12px; color: #a1a1aa; font-style: italic; }
     .stats {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      justify-content: center;
-      margin-top: 22px;
-      width: 100%;
-      max-width: 560px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      margin-top: 28px;
+      padding: 14px 0;
+      border-top: 1px solid #26262a;
+      border-bottom: 1px solid #26262a;
     }
-    .stat {
-      flex: 1;
-      min-width: 118px;
-      background: #1c1c1f;
-      border: 1px solid #26262a;
-      border-radius: 12px;
-      padding: 12px 14px;
-      text-align: left;
-    }
-    .stat .label {
-      font-size: 10px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: #63636b;
-    }
-    .stat .value { font-size: 17px; font-weight: 600; margin-top: 3px; }
+    .stat .label { font-size: 12px; color: #63636b; }
+    .stat .value { font-size: 16px; font-weight: 600; margin-top: 2px; }
     .stat .value.mint { color: #b8f2a3; }
-    .note {
-      margin-top: 20px;
-      font-size: 13px;
-      color: #a1a1aa;
-      text-align: center;
-    }
-    .meta {
-      margin-top: 6px;
-      font-size: 12px;
-      color: #63636b;
-      text-align: center;
-      min-height: 16px;
-    }
-    .chips-row {
-      margin-top: 16px;
-      text-align: center;
-      font-size: 13px;
-      color: #a1a1aa;
-      max-width: 560px;
-    }
-    .chip {
-      display: inline-block;
-      margin: 4px 3px 0;
-      padding: 4px 12px;
-      border: 1px solid #2e2e33;
-      border-radius: 16px;
-      cursor: pointer;
-      color: #d4d4d8;
-      background: #1c1c1f;
-    }
-    .chip:hover { border-color: #b8f2a3; color: #fff; }
-    .keys { margin-top: 26px; font-size: 12px; color: #63636b; text-align: center; }
-    kbd {
-      background: #26262a;
-      border: 1px solid #3a3a40;
-      border-bottom-width: 2px;
-      border-radius: 5px;
-      padding: 1px 6px;
-      font-family: inherit;
-      font-size: 11px;
-      color: #d4d4d8;
-    }
+    .meta { margin: 14px 0 0; font-size: 13px; color: #a1a1aa; min-height: 18px; }
+    .links-row { margin-top: 10px; font-size: 13px; color: #63636b; }
+    .links-row a { color: #d4d4d8; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 12px; }
+    .links-row a:hover { color: #b8f2a3; }
+    .keys { margin-top: 32px; font-size: 12px; color: #63636b; }
     footer {
-      padding: 18px 28px;
+      padding: 16px 24px;
       border-top: 1px solid #26262a;
       color: #63636b;
       font-size: 12px;
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
     }
     @media (max-width: 560px) {
-      h1 { font-size: 26px; }
-      header, footer { padding-left: 18px; padding-right: 18px; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      main { padding-top: 6vh; }
     }
   </style>
 </head>
 <body>
 
   <header>
-    <div class="brand">autocomplete<span>.</span>engine</div>
+    <span class="name">Search Autocomplete Engine</span>
     <nav>
       <a href="https://github.com/krishbuilds01/Search-Autocomplete-Engine" target="_blank" rel="noopener">GitHub</a>
       <a href="/docs">API docs</a>
@@ -185,13 +101,11 @@
   </header>
 
   <main>
-    <h1>Search Autocomplete Engine</h1>
-    <p class="sub">Prefix search over a custom in-memory Trie, ranked by popularity, with Redis caching and typo tolerance. Try a typo like <em>computter</em>.</p>
+    <h1>Autocomplete</h1>
+    <p class="sub">Prefix search over an in-memory Trie, ranked by how often terms are picked. Typo-tolerant — try “computter”.</p>
 
-    <div class="search-container">
-      <input type="text" class="search-box" id="searchInput" placeholder="Start typing…" autocomplete="off">
-      <div class="results-dropdown" id="resultsBox"></div>
-    </div>
+    <input type="text" class="search-box" id="searchInput" placeholder="Start typing" autocomplete="off">
+    <div class="results-dropdown" id="resultsBox"></div>
 
     <div class="stats">
       <div class="stat"><div class="label">Terms</div><div class="value mint" id="statTerms">—</div></div>
@@ -200,17 +114,13 @@
       <div class="stat"><div class="label">Match</div><div class="value" id="statMatch">—</div></div>
     </div>
 
-    <p class="note">Suggestions are ranked by how often they are picked. Picking one moves it up.</p>
     <p class="meta" id="metaLine"></p>
-    <div class="chips-row" id="trendingBox"></div>
-    <div class="chips-row" id="recentBox"></div>
-    <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> navigate &nbsp; <kbd>Enter</kbd> select &nbsp; <kbd>Esc</kbd> close</p>
+    <div class="links-row" id="trendingBox"></div>
+    <div class="links-row" id="recentBox"></div>
+    <p class="keys">↑ ↓ to navigate, Enter to select, Esc to close. Picking a suggestion moves it up the ranking.</p>
   </main>
 
-  <footer>
-    <span>Node.js · Express · Trie · Redis · MongoDB</span>
-    <span>5,000+ req/sec at 50 concurrent clients · 24 tests · CI</span>
-  </footer>
+  <footer>Node.js, Express, Trie, Redis, MongoDB.</footer>
 
   <script>
     const searchInput = document.getElementById('searchInput');
@@ -335,8 +245,7 @@
       if (!values.length) return;
       box.appendChild(document.createTextNode(label + ' '));
       values.forEach(value => {
-        const chip = document.createElement('span');
-        chip.className = 'chip';
+        const chip = document.createElement('a');
         chip.textContent = value;
         chip.addEventListener('click', () => {
           searchInput.value = value;
