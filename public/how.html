@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How it works — Search Autocomplete Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Poppins", -apple-system, sans-serif; background: #131315; color: #ececec; margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+    header { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 32px; border-bottom: 1px solid #26262a; font-size: 13px; }
+    header .name { font-weight: 600; color: #ececec; text-decoration: none; }
+    nav a { color: #a1a1aa; text-decoration: none; margin-left: 20px; }
+    nav a:hover, nav a.active { color: #ececec; }
+    main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 64px 32px; }
+    h1 { font-size: 36px; font-weight: 600; letter-spacing: -0.5px; margin: 0 0 10px; }
+    .sub { color: #a1a1aa; font-size: 15px; line-height: 1.65; margin: 0 0 48px; max-width: 560px; }
+    .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 0 72px; }
+    .step { padding: 24px 0; border-top: 1px solid #26262a; }
+    .step h2 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+    .step p { margin: 0; font-size: 14px; line-height: 1.7; color: #a1a1aa; }
+    .step .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: #d4d4d8; }
+    footer { padding: 13px 32px; border-top: 1px solid #26262a; color: #63636b; font-size: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    @media (max-width: 860px) { .steps { grid-template-columns: 1fr; } main { padding: 40px 20px; } header, footer { padding-left: 20px; padding-right: 20px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="name" href="/">Search Autocomplete Engine</a>
+    <nav>
+      <a href="https://github.com/krishbuilds01/Search-Autocomplete-Engine" target="_blank" rel="noopener">GitHub</a>
+      <a href="/how" class="active">How it works</a>
+      <a href="/docs">API docs</a>
+      <a href="/stats">Stats</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>How it works</h1>
+    <p class="sub">Every keystroke is answered from memory. MongoDB and Redis support the index, they never sit in front of it.</p>
+
+    <div class="steps">
+      <div class="step">
+        <h2>Index</h2>
+        <p>247K+ terms live in a compact sorted-array index. A prefix query is a binary search for the matching range plus a bounded top-K selection, and the top 50 per prefix are cached — repeat prefixes are a slice, not a search. One-letter prefixes are pre-warmed at startup.</p>
+      </div>
+      <div class="step">
+        <h2>Ranking</h2>
+        <p>Each term starts with a weight from its word-frequency rank and gains one every time someone picks it through <span class="mono">POST /track</span>. Later words are indexed too, so “athletic” finds “grey athletic shorts”.</p>
+      </div>
+      <div class="step">
+        <h2>Cache</h2>
+        <p>Memory L1 answers repeat queries with pre-serialized responses. Redis is the shared L2 across instances, written in the background — no Redis round trip ever blocks a keystroke. Picking a term invalidates its prefixes.</p>
+      </div>
+      <div class="step">
+        <h2>Typo fallback</h2>
+        <p>When a prefix matches nothing, the vocabulary is scanned by length bucket with a banded edit distance, capped at 2. “computter” still finds “computer”, in about 10 ms even at 1M terms.</p>
+      </div>
+      <div class="step">
+        <h2>Storage</h2>
+        <p>MongoDB holds the main dataset and pick counts; a bundled frequency vocabulary extends it. Cold starts load a deploy-time snapshot instead of fetching every row, then refresh from MongoDB in the background every 5 minutes.</p>
+      </div>
+      <div class="step">
+        <h2>Region</h2>
+        <p>The Vercel function is pinned to Mumbai (bom1), next to the database and Redis. Server-side handler time in production is single-digit milliseconds; the rest is network.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span>Node.js · Express · Trie · Redis · MongoDB</span>
+    <span><a href="/" style="color:#a1a1aa">Back to search</a></span>
+  </footer>
+</body>
+</html>

@@ -93,6 +93,9 @@ app.get('/docs', (req, res) => {
 });
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.get('/how', (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'how.html'));
+});
 
 // L1 cache: repeat queries answer from memory with no network hop.
 // Redis is L2, shared across instances, checked only on an L1 miss.
