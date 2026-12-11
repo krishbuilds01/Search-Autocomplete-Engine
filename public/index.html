@@ -31,15 +31,15 @@
     main {
       flex: 1;
       width: 100%;
-      max-width: 1080px;
+      max-width: 1180px;
       margin: 0 auto;
       padding: 28px 32px 20px;
       display: block;
     }
     .top-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
-      gap: 56px;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 72px;
       align-items: center;
       height: calc(100vh - 150px);
     }
@@ -65,8 +65,8 @@
     .step p { margin: 0; font-size: 13.5px; line-height: 1.6; color: #a1a1aa; }
     .cols { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 64px; align-items: start; }
     .below .row { padding: 12px 0; font-size: 14px; }
-    h1 { font-size: 30px; font-weight: 600; margin: 0 0 8px; }
-    .sub { color: #a1a1aa; font-size: 14px; line-height: 1.6; margin: 0 0 26px; max-width: 520px; }
+    h1 { font-size: 40px; letter-spacing: -0.5px; font-weight: 600; margin: 0 0 8px; }
+    .sub { color: #a1a1aa; font-size: 15px; line-height: 1.65; margin: 0 0 30px; max-width: 480px; }
     .stats {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
@@ -77,13 +77,13 @@
       border-bottom: 1px solid #26262a;
     }
     .stat .label { font-size: 12px; color: #63636b; }
-    .stat .value { font-size: 18px; font-weight: 600; margin-top: 3px; }
+    .stat .value { font-size: 20px; font-weight: 600; margin-top: 3px; }
     .stat .value.mint { color: #b8f2a3; }
     .search-wrap { position: relative; }
     .search-box {
       width: 100%;
-      padding: 15px 18px;
-      font-size: 17px;
+      padding: 17px 20px;
+      font-size: 18px;
       font-family: inherit;
       color: #ececec;
       background: #1a1a1d;
@@ -117,7 +117,9 @@
     .links-row a { color: #a1a1aa; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-right: 12px; }
     .links-row a:hover { color: #ececec; }
     .response { margin-top: 0; }
-    .side h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+    .side h2 { font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; margin: 0 0 12px; display: flex; align-items: baseline; gap: 10px; }
+    .side h2 .idx { color: #b8f2a3; font-size: 12px; letter-spacing: 0; }
+    .side h2::after { content: ""; flex: 1; border-top: 1px solid #26262a; }
     pre {
       margin: 0;
       padding: 14px 16px;
@@ -132,19 +134,19 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .side section { margin-bottom: 26px; }
+    .side section { margin-bottom: 30px; }
     .side section:last-child { margin-bottom: 0; }
     .row {
       display: flex;
       justify-content: space-between;
       gap: 24px;
-      padding: 8px 0;
+      padding: 9px 0;
       border-bottom: 1px solid #26262a;
       font-size: 13px;
     }
     .row:first-of-type { border-top: 1px solid #26262a; }
     .row .k { color: #63636b; }
-    .row .v { color: #d4d4d8; text-align: right; }
+    .row .v { color: #ececec; text-align: right; font-weight: 500; }
     .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
     .method { color: #b8f2a3; font-weight: 600; }
     footer {
@@ -210,7 +212,7 @@
 
     <div class="side">
       <section>
-        <h2>How it works</h2>
+        <h2><span class="idx">01</span>How it works</h2>
         <div class="row"><span class="k">Index</span><span class="v">Sorted array, top-K per prefix</span></div>
         <div class="row"><span class="k">Ranking</span><span class="v">Frequency seed + pick count</span></div>
         <div class="row"><span class="k">Cache</span><span class="v">Memory L1, Redis L2 background</span></div>
@@ -219,7 +221,7 @@
         <div class="row"><span class="k">Region</span><span class="v">Vercel bom1 (Mumbai)</span></div>
       </section>
       <section>
-        <h2>API</h2>
+        <h2><span class="idx">02</span>API</h2>
         <div class="row"><span class="mono"><span class="method">GET</span> /autocomplete?q=</span><span class="v">Suggestions</span></div>
         <div class="row"><span class="mono"><span class="method">POST</span> /track</span><span class="v">Record a pick</span></div>
         <div class="row"><span class="mono"><span class="method">GET</span> /trending</span><span class="v">Most picked</span></div>
@@ -227,7 +229,7 @@
         <div class="row"><span class="mono"><span class="method">GET</span> /stats</span><span class="v">Cache + latency</span></div>
       </section>
       <section>
-        <h2>Measured</h2>
+        <h2><span class="idx">03</span>Measured</h2>
         <div class="row"><span class="k">Throughput</span><span class="v">7,237 req/s, 50 concurrent</span></div>
         <div class="row"><span class="k">Single client</span><span class="v">0.21 ms average</span></div>
         <div class="row"><span class="k">Scale test</span><span class="v">1M terms, 195 MB heap</span></div>
