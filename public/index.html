@@ -133,22 +133,9 @@
       gap: 8px;
     }
     @media (min-width: 861px) {
-      body { height: 100vh; overflow: hidden; }
-      main { min-height: 0; }
-      .side {
-        max-height: calc(100vh - 170px);
-        overflow-y: auto;
-        padding-right: 14px;
-        scrollbar-width: thin;
-        scrollbar-color: #2e2e33 transparent;
-      }
-      .side .response {
-        position: sticky;
-        top: 0;
-        background: #131315;
-        padding-bottom: 18px;
-        z-index: 2;
-      }
+      /* Whole page scrolls; the search column sticks while the
+         technical sections scroll past it. */
+      .left { position: sticky; top: 32px; }
     }
     @media (max-width: 860px) {
       main { grid-template-columns: 1fr; gap: 56px; padding-top: 40px; }
@@ -172,7 +159,7 @@
   </header>
 
   <main>
-    <div>
+    <div class="left">
       <h1>Autocomplete</h1>
       <p class="sub">Prefix search over an in-memory Trie, ranked by how often terms are picked. Typo-tolerant — try “computter”.</p>
 
