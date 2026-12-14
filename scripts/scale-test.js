@@ -36,13 +36,13 @@ for (const term of terms) {
 }
 trie._rebuild(); // sorted-array index build is part of build time
 const buildMs = performance.now() - buildStart;
-const nodes = trie.keys.length;
+const nodes = trie.nodeCount;
 if (global.gc) global.gc();
 
 const mem = process.memoryUsage();
 console.log(`Terms:        ${N.toLocaleString()}`);
 console.log(`Build time:   ${(buildMs / 1000).toFixed(2)} s`);
-console.log(`Index entries:   ${nodes.toLocaleString()}`);
+console.log(`Trie nodes:   ${nodes.toLocaleString()}`);
 console.log(`Heap used:    ${Math.round(mem.heapUsed / 1048576)} MB`);
 console.log(`RSS:          ${Math.round(mem.rss / 1048576)} MB`);
 console.log('');

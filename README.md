@@ -20,9 +20,9 @@ Autocomplete API in Node.js. Type a prefix, get suggestions ranked by how often 
 
 ## How it works
 
-Terms live in a compact sorted-array index. A query is a binary search for the matching range plus top-K selection, with the top 50 per prefix cached. Fuzzy search scans only same-length vocabulary words with a banded edit distance.
+Terms live in a Trie whose nodes are stored in typed arrays (first-child / next-sibling links) instead of one JS object per node — same trie, a fraction of the memory. Top 50 results per prefix are cached. Fuzzy search walks the Trie with a Levenshtein DP row per node, pruning branches past distance 2.
 
-This replaced an object-per-node trie: at 1M terms, heap dropped from ~1 GB to **195 MB**, build ~8 s, fuzzy ~10 ms.
+At 1M terms: 4.71M nodes, **349 MB heap** (object-per-node was ~1 GB), build ~6 s, fuzzy ~23 ms.
 
 Each instance reloads from MongoDB every 5 minutes, so picks on one instance show up on the others. On Vercel the function runs in Mumbai (`bom1`), next to the database; cold starts load a deploy-time snapshot.
 
@@ -34,7 +34,7 @@ Local benchmark, same small VM, ~210K terms, repeat queries from L1 cache:
 | --- | --- |
 | Throughput | **7,237 req/s**, 50 concurrent, 20,000 requests, zero errors |
 | Single client | **0.21 ms** average |
-| Scale test | 1M terms, 195 MB heap, ~10 ms fuzzy |
+| Scale test | 1M terms, 349 MB heap, ~23 ms fuzzy |
 
 ```bash
 RATE_LIMIT_PER_MIN=1000000 npm start   # terminal 1
