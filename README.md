@@ -75,10 +75,10 @@ MongoDB on `localhost:27017` for the full dataset; without it the bundled list i
 
 ```bash
 npm test          # 24 tests
-npm run coverage  # 97% line coverage on the index
+npm run coverage  # 97% line coverage on the Trie
 ```
 
-Unit tests for the index plus integration tests that boot the real server. CI runs both and a Docker build on every push.
+Unit tests for the Trie plus integration tests that boot the real server. CI runs both and a Docker build on every push.
 
 ## Stack
 

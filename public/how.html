@@ -38,12 +38,12 @@
 
   <main>
     <h1>How it works</h1>
-    <p class="sub">Every keystroke is answered from memory. MongoDB and Redis support the index, they never sit in front of it.</p>
+    <p class="sub">Every keystroke is answered from memory. MongoDB and Redis support the Trie, they never sit in front of it.</p>
 
     <div class="steps">
       <div class="step">
-        <h2>Index</h2>
-        <p>247K+ terms live in a compact sorted-array index. A prefix query is a binary search for the matching range plus a bounded top-K selection, and the top 50 per prefix are cached — repeat prefixes are a slice, not a search. One-letter prefixes are pre-warmed at startup.</p>
+        <h2>Trie</h2>
+        <p>247K+ terms live in a Trie whose nodes are stored in typed arrays (first-child / next-sibling links) instead of one JS object per node. A prefix query walks to that node and returns its best matches; the top 50 per prefix are cached, and one-letter prefixes are pre-warmed at startup.</p>
       </div>
       <div class="step">
         <h2>Ranking</h2>
@@ -55,7 +55,7 @@
       </div>
       <div class="step">
         <h2>Typo fallback</h2>
-        <p>When a prefix matches nothing, the vocabulary is scanned by length bucket with a banded edit distance, capped at 2. “computter” still finds “computer”, in about 10 ms even at 1M terms.</p>
+        <p>When a prefix matches nothing, the Trie is walked with a Levenshtein DP row per node, pruning branches past edit distance 2. “computter” still finds “computer”, in about 23 ms even at 1M terms.</p>
       </div>
       <div class="step">
         <h2>Storage</h2>

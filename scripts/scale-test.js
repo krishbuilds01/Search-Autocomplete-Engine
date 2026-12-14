@@ -34,7 +34,7 @@ for (const term of terms) {
   trie.insert(id, term, Math.floor(100000 / id));
   id += 1;
 }
-trie._rebuild(); // sorted-array index build is part of build time
+trie._rebuild(); // trie rebuild is part of build time
 const buildMs = performance.now() - buildStart;
 const nodes = trie.nodeCount;
 if (global.gc) global.gc();
